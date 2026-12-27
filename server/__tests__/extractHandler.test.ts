@@ -4,8 +4,9 @@ import { MAX_PDF_UPLOAD_BYTES, normalizeExtractionPayload } from "../../src/stud
 import { buildMockLabManualExtraction } from "../../src/study/fictionalExtractionDemo";
 import fictionalStudy from "../../src/study/fictionalStudy.json";
 import { getTrustedClientIp, handleExtractRequest, type ServerEnv } from "../extractHandler";
-import { EXTRACTION_SYSTEM_PROMPT } from "../gemini";
+import { DEFAULT_MAX_OUTPUT_TOKENS, EXTRACTION_SYSTEM_PROMPT } from "../gemini";
 import { InMemoryRateLimiter } from "../rateLimit";
+import { GLOBAL_DAILY_GEMINI_CAP, InMemoryUsageStore, PER_IP_DAILY_GEMINI_CAP, type UsageStore } from "../usageStore";
 
 const TEST_TOKEN = "test-extract-token-12345";
 
@@ -155,6 +156,8 @@ describe("Vercel Node.js Function /api/extract-study (fail-closed protection & o
     }, {
       fetchImpl: mockFetch,
       rateLimiter: new InMemoryRateLimiter({ maxRequests: 5, windowMs: 60_000 }),
+      usageStore: new InMemoryUsageStore(),
+      billingState: { paused: false },
     });
     expect(rAllowed.status).toBe(200);
   });
@@ -250,6 +253,8 @@ describe("Vercel Node.js Function /api/extract-study (fail-closed protection & o
     const res = await handleExtractRequest(req, VERCEL_PROTECTED_ENV, {
       fetchImpl: mockFetch,
       rateLimiter: new InMemoryRateLimiter({ maxRequests: 5, windowMs: 60_000 }),
+      usageStore: new InMemoryUsageStore(),
+      billingState: { paused: false },
     });
 
     expect(res.status).toBe(200);
@@ -312,6 +317,8 @@ describe("Vercel Node.js Function /api/extract-study (fail-closed protection & o
     const res = await handleExtractRequest(req, VERCEL_PROTECTED_ENV, {
       fetchImpl: mockFetch,
       rateLimiter: new InMemoryRateLimiter({ maxRequests: 5, windowMs: 60_000 }),
+      usageStore: new InMemoryUsageStore(),
+      billingState: { paused: false },
     });
     expect(res.status).toBe(429);
     const data = (await res.json()) as { error: string };
@@ -351,6 +358,8 @@ describe("Vercel Node.js Function /api/extract-study (fail-closed protection & o
     const res = await handleExtractRequest(req, VERCEL_PROTECTED_ENV, {
       fetchImpl: mockFetch,
       rateLimiter: new InMemoryRateLimiter({ maxRequests: 5, windowMs: 60_000 }),
+      usageStore: new InMemoryUsageStore(),
+      billingState: { paused: false },
     });
     expect(res.status).toBe(200);
     const data = (await res.json()) as {
@@ -453,9 +462,400 @@ describe("Upstream cancellation forwarding", () => {
     const res = await handleExtractRequest(req, VERCEL_PROTECTED_ENV, {
       fetchImpl: mockFetch,
       rateLimiter: new InMemoryRateLimiter({ maxRequests: 5, windowMs: 60_000 }),
+      usageStore: new InMemoryUsageStore(),
+      billingState: { paused: false },
     });
     expect(seenSignal).toBeDefined();
     expect(seenSignal?.aborted).toBe(true);
     expect(res.status).toBe(502);
+  });
+});
+
+function makeOkGeminiResponse(study = fictionalStudy): Response {
+  return new Response(
+    JSON.stringify({
+      candidates: [
+        {
+          finishReason: "STOP",
+          content: {
+            parts: [
+              {
+                text: JSON.stringify({
+                  study,
+                  citations: [{ path: "visits[0]", page: 1, excerpt: "Screening." }],
+                  uncertainFields: [],
+                  warnings: [],
+                }),
+              },
+            ],
+          },
+        },
+      ],
+    }),
+    { status: 200, headers: { "Content-Type": "application/json" } }
+  );
+}
+
+describe("Persistent daily usage limits, output token cap, paid-tier pause, and kill switch", () => {
+  it("fails closed with 503 and never calls Gemini when persistent usage store is not configured", async () => {
+    let geminiCalled = false;
+    const res = await handleExtractRequest(
+      makePdfRequest(FICTIONAL_PDF_BYTES, { vercelIp: "198.51.100.1" }),
+      VERCEL_PROTECTED_ENV,
+      {
+        fetchImpl: async () => {
+          geminiCalled = true;
+          return makeOkGeminiResponse();
+        },
+        rateLimiter: new InMemoryRateLimiter({ maxRequests: 10, windowMs: 60_000 }),
+        billingState: { paused: false },
+      }
+    );
+    expect(res.status).toBe(503);
+    expect(geminiCalled).toBe(false);
+    const data = (await res.json()) as { error: string };
+    expect(data.error).toContain("fictional demo");
+    expect(data.error).toContain("JSON");
+  });
+
+  it("fails closed with 503 and never calls Gemini when persistent usage store is unavailable", async () => {
+    let geminiCalled = false;
+    const failingStore: UsageStore = {
+      async reserve() {
+        return { ok: false, reason: "store_unavailable" };
+      },
+      async setBillingPaused() {},
+    };
+
+    const res = await handleExtractRequest(
+      makePdfRequest(FICTIONAL_PDF_BYTES, { vercelIp: "198.51.100.2" }),
+      VERCEL_PROTECTED_ENV,
+      {
+        fetchImpl: async () => {
+          geminiCalled = true;
+          return makeOkGeminiResponse();
+        },
+        rateLimiter: new InMemoryRateLimiter({ maxRequests: 10, windowMs: 60_000 }),
+        usageStore: failingStore,
+        billingState: { paused: false },
+      }
+    );
+    expect(res.status).toBe(503);
+    expect(geminiCalled).toBe(false);
+    const data = (await res.json()) as { error: string };
+    expect(data.error).toContain("fictional demo");
+  });
+
+  it("blocks extraction immediately with 503 when EXTRACTION_DISABLED is set (server-side switch)", async () => {
+    let storeCalled = false;
+    let geminiCalled = false;
+    const spyStore: UsageStore = {
+      async reserve() {
+        storeCalled = true;
+        return { ok: true, globalCount: 1, ipCount: 1 };
+      },
+      async setBillingPaused() {},
+    };
+
+    for (const flag of ["true", "1"]) {
+      const res = await handleExtractRequest(
+        makePdfRequest(FICTIONAL_PDF_BYTES, { vercelIp: "198.51.100.3" }),
+        { ...VERCEL_PROTECTED_ENV, EXTRACTION_DISABLED: flag },
+        {
+          fetchImpl: async () => {
+            geminiCalled = true;
+            return makeOkGeminiResponse();
+          },
+          rateLimiter: new InMemoryRateLimiter({ maxRequests: 10, windowMs: 60_000 }),
+          usageStore: spyStore,
+          billingState: { paused: false },
+        }
+      );
+      expect(res.status).toBe(503);
+      const data = (await res.json()) as { error: string };
+      expect(data.error).toContain("disabled");
+      expect(data.error).toContain("fictional demo");
+      expect(data.error).toContain("JSON");
+    }
+    expect(storeCalled).toBe(false);
+    expect(geminiCalled).toBe(false);
+  });
+
+  it("enforces the per-IP daily cap (15/day) and resets on the next America/Los_Angeles day", async () => {
+    const store = new InMemoryUsageStore();
+    let geminiCalls = 0;
+    let nowMs = Date.parse("2026-12-28T07:55:00Z"); // 2026-12-27 23:55 PST
+
+    for (let i = 0; i < PER_IP_DAILY_GEMINI_CAP; i++) {
+      const res = await handleExtractRequest(
+        makePdfRequest(FICTIONAL_PDF_BYTES, { vercelIp: "198.51.100.20" }),
+        VERCEL_PROTECTED_ENV,
+        {
+          fetchImpl: async () => {
+            geminiCalls += 1;
+            return makeOkGeminiResponse();
+          },
+          rateLimiter: new InMemoryRateLimiter({ maxRequests: 100, windowMs: 60_000 }),
+          usageStore: store,
+          billingState: { paused: false },
+          now: () => nowMs,
+        }
+      );
+      expect(res.status).toBe(200);
+    }
+    expect(geminiCalls).toBe(PER_IP_DAILY_GEMINI_CAP);
+
+    // 16th call from the same IP on the same LA day is rejected without calling Gemini
+    const blocked = await handleExtractRequest(
+      makePdfRequest(FICTIONAL_PDF_BYTES, { vercelIp: "198.51.100.20" }),
+      VERCEL_PROTECTED_ENV,
+      {
+        fetchImpl: async () => {
+          geminiCalls += 1;
+          return makeOkGeminiResponse();
+        },
+        rateLimiter: new InMemoryRateLimiter({ maxRequests: 100, windowMs: 60_000 }),
+        usageStore: store,
+        billingState: { paused: false },
+        now: () => nowMs,
+      }
+    );
+    expect(blocked.status).toBe(429);
+    expect(Number(blocked.headers.get("Retry-After"))).toBeGreaterThanOrEqual(60);
+    expect(geminiCalls).toBe(PER_IP_DAILY_GEMINI_CAP);
+    const blockedBody = (await blocked.json()) as { error: string };
+    expect(blockedBody.error).toContain("fictional demo");
+    expect(blockedBody.error).toContain("JSON");
+
+    // Advance past America/Los_Angeles midnight (2026-12-28 00:01 PST) -> allowed again
+    nowMs = Date.parse("2026-12-28T08:01:00Z");
+    const nextDay = await handleExtractRequest(
+      makePdfRequest(FICTIONAL_PDF_BYTES, { vercelIp: "198.51.100.20" }),
+      VERCEL_PROTECTED_ENV,
+      {
+        fetchImpl: async () => {
+          geminiCalls += 1;
+          return makeOkGeminiResponse();
+        },
+        rateLimiter: new InMemoryRateLimiter({ maxRequests: 100, windowMs: 60_000 }),
+        usageStore: store,
+        billingState: { paused: false },
+        now: () => nowMs,
+      }
+    );
+    expect(nextDay.status).toBe(200);
+    expect(geminiCalls).toBe(PER_IP_DAILY_GEMINI_CAP + 1);
+  });
+
+  it("enforces the global daily cap (100/day) across distinct IPs and concurrent requests", async () => {
+    const store = new InMemoryUsageStore();
+    let geminiCalls = 0;
+    const nowMs = Date.parse("2026-12-27T18:00:00Z");
+
+    // Fill 98 slots across multiple IPs
+    for (let i = 0; i < GLOBAL_DAILY_GEMINI_CAP - 2; i++) {
+      const ip = `198.51.100.${(i % 20) + 1}`;
+      const res = await handleExtractRequest(
+        makePdfRequest(FICTIONAL_PDF_BYTES, { vercelIp: ip }),
+        VERCEL_PROTECTED_ENV,
+        {
+          fetchImpl: async () => {
+            geminiCalls += 1;
+            return makeOkGeminiResponse();
+          },
+          rateLimiter: new InMemoryRateLimiter({ maxRequests: 100, windowMs: 60_000 }),
+          usageStore: store,
+          billingState: { paused: false },
+          now: () => nowMs,
+        }
+      );
+      expect(res.status).toBe(200);
+    }
+
+    // Fire 5 concurrent requests from fresh IPs when only 2 global slots remain
+    const concurrent = await Promise.all(
+      [201, 202, 203, 204, 205].map((octet) =>
+        handleExtractRequest(
+          makePdfRequest(FICTIONAL_PDF_BYTES, { vercelIp: `203.0.113.${octet}` }),
+          VERCEL_PROTECTED_ENV,
+          {
+            fetchImpl: async () => {
+              geminiCalls += 1;
+              return makeOkGeminiResponse();
+            },
+            rateLimiter: new InMemoryRateLimiter({ maxRequests: 100, windowMs: 60_000 }),
+            usageStore: store,
+            billingState: { paused: false },
+            now: () => nowMs,
+          }
+        )
+      )
+    );
+
+    const statuses = concurrent.map((r) => r.status).sort();
+    expect(statuses).toEqual([200, 200, 429, 429, 429]);
+    expect(geminiCalls).toBe(GLOBAL_DAILY_GEMINI_CAP);
+    expect(store.getGlobalCount("2026-12-27")).toBe(GLOBAL_DAILY_GEMINI_CAP);
+  });
+
+  it("counts every call sent to Gemini including failed ones, and does not count invalid uploads", async () => {
+    const store = new InMemoryUsageStore();
+    const nowMs = Date.parse("2026-12-27T18:00:00Z");
+
+    // Invalid (non-PDF) upload rejected before reservation -> 0 usage counted
+    const invalidRes = await handleExtractRequest(
+      makePdfRequest(new TextEncoder().encode("not-a-pdf"), { vercelIp: "198.51.100.30" }),
+      VERCEL_PROTECTED_ENV,
+      {
+        rateLimiter: new InMemoryRateLimiter({ maxRequests: 20, windowMs: 60_000 }),
+        usageStore: store,
+        billingState: { paused: false },
+        now: () => nowMs,
+      }
+    );
+    expect(invalidRes.status).toBe(415);
+    expect(store.getGlobalCount("2026-12-27")).toBe(0);
+
+    // Failed Gemini 500 still consumes 1 slot
+    const fail500 = await handleExtractRequest(
+      makePdfRequest(FICTIONAL_PDF_BYTES, { vercelIp: "198.51.100.30" }),
+      VERCEL_PROTECTED_ENV,
+      {
+        fetchImpl: async () => new Response("server error", { status: 500 }),
+        rateLimiter: new InMemoryRateLimiter({ maxRequests: 20, windowMs: 60_000 }),
+        usageStore: store,
+        billingState: { paused: false },
+        now: () => nowMs,
+      }
+    );
+    expect(fail500.status).toBe(502);
+    expect(store.getGlobalCount("2026-12-27")).toBe(1);
+
+    // Failed Gemini 429 quota still consumes 1 slot
+    const fail429 = await handleExtractRequest(
+      makePdfRequest(FICTIONAL_PDF_BYTES, { vercelIp: "198.51.100.30" }),
+      VERCEL_PROTECTED_ENV,
+      {
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({
+              error: {
+                code: 429,
+                status: "RESOURCE_EXHAUSTED",
+                message: "Quota exceeded; please check your plan and billing details.",
+              },
+            }),
+            { status: 429 }
+          ),
+        rateLimiter: new InMemoryRateLimiter({ maxRequests: 20, windowMs: 60_000 }),
+        usageStore: store,
+        billingState: { paused: false },
+        now: () => nowMs,
+      }
+    );
+    expect(fail429.status).toBe(429);
+    expect(store.getGlobalCount("2026-12-27")).toBe(2);
+    // Free-tier 429 boilerplate mentioning "plan and billing details" MUST NOT trigger billing pause
+    expect(store.isBillingPaused()).toBe(false);
+  });
+
+  it("sets maxOutputTokens in generationConfig and handles MAX_TOKENS truncation with 422", async () => {
+    const store = new InMemoryUsageStore();
+    let seenMaxOutputTokens: number | undefined;
+    let geminiCalls = 0;
+
+    const res = await handleExtractRequest(
+      makePdfRequest(FICTIONAL_PDF_BYTES, { vercelIp: "198.51.100.40" }),
+      VERCEL_PROTECTED_ENV,
+      {
+        fetchImpl: async (_input, init) => {
+          geminiCalls += 1;
+          const body = JSON.parse(String(init?.body));
+          seenMaxOutputTokens = body.generationConfig?.maxOutputTokens;
+          return new Response(
+            JSON.stringify({
+              candidates: [
+                {
+                  finishReason: "MAX_TOKENS",
+                  content: { parts: [{ text: '{"study":{"schemaVersion":1' }] },
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        },
+        rateLimiter: new InMemoryRateLimiter({ maxRequests: 10, windowMs: 60_000 }),
+        usageStore: store,
+        billingState: { paused: false },
+        now: () => Date.parse("2026-12-27T18:00:00Z"),
+      }
+    );
+
+    expect(seenMaxOutputTokens).toBe(DEFAULT_MAX_OUTPUT_TOKENS);
+    expect(geminiCalls).toBe(1); // No retries
+    expect(res.status).toBe(422);
+    const data = (await res.json()) as { error: string };
+    expect(data.error.toLowerCase()).toContain("truncated");
+    expect(data.error).toContain("fictional demo");
+    expect(data.error).toContain("JSON");
+    // Truncated Gemini call still counts toward daily quota
+    expect(store.getGlobalCount("2026-12-27")).toBe(1);
+  });
+
+  it("pauses extraction persistently on a billing/paid-tier signal with no retries or fallback", async () => {
+    const store = new InMemoryUsageStore();
+    const billingState = { paused: false };
+    let geminiCalls = 0;
+
+    const first = await handleExtractRequest(
+      makePdfRequest(FICTIONAL_PDF_BYTES, { vercelIp: "198.51.100.50" }),
+      VERCEL_PROTECTED_ENV,
+      {
+        fetchImpl: async () => {
+          geminiCalls += 1;
+          return new Response(
+            JSON.stringify({
+              error: {
+                code: 403,
+                status: "PERMISSION_DENIED",
+                message: "This model is available on the paid tier only. Please enable billing.",
+              },
+            }),
+            { status: 403 }
+          );
+        },
+        rateLimiter: new InMemoryRateLimiter({ maxRequests: 10, windowMs: 60_000 }),
+        usageStore: store,
+        billingState,
+        now: () => Date.parse("2026-12-27T18:00:00Z"),
+      }
+    );
+
+    expect(first.status).toBe(503);
+    expect(geminiCalls).toBe(1); // No retry or fallback
+    expect(billingState.paused).toBe(true);
+    expect(store.isBillingPaused()).toBe(true);
+    const firstBody = (await first.json()) as { error: string };
+    expect(firstBody.error.toLowerCase()).toContain("paused");
+    expect(firstBody.error).toContain("fictional demo");
+
+    // Subsequent request on a fresh instance (new billingState) is still blocked by persistent store
+    const second = await handleExtractRequest(
+      makePdfRequest(FICTIONAL_PDF_BYTES, { vercelIp: "198.51.100.51" }),
+      VERCEL_PROTECTED_ENV,
+      {
+        fetchImpl: async () => {
+          geminiCalls += 1;
+          return makeOkGeminiResponse();
+        },
+        rateLimiter: new InMemoryRateLimiter({ maxRequests: 10, windowMs: 60_000 }),
+        usageStore: store,
+        billingState: { paused: false },
+        now: () => Date.parse("2026-12-27T18:05:00Z"),
+      }
+    );
+
+    expect(second.status).toBe(503);
+    expect(geminiCalls).toBe(1); // Gemini never called again
   });
 });

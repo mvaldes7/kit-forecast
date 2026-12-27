@@ -29,6 +29,11 @@
 - Colorblind-safe chart palette with text/icon redundancy (never color-only status cues) and a table alternative for chart data.
 - Honor `prefers-reduced-motion`.
 
+## AI extraction guardrails
+
+- `server/usageStore.ts` enforces persistent daily Gemini limits via Upstash Redis REST + atomic Lua `EVAL` (100 global calls / `America/Los_Angeles` day, 15 per-IP calls / `America/Los_Angeles` day with daily-rotated SHA-256 IP hashes; never store raw IPs).
+- `/api/extract-study` fails closed (`503`) if the counter store is unconfigured or unavailable, counts every call sent to Gemini (including failed ones), sets `maxOutputTokens: 8192` (returning `422` on `MAX_TOKENS` truncation), pauses persistently on billing/paid-tier signals (no retries or paid-model fallback), and supports `EXTRACTION_DISABLED=true` as a server-side kill switch.
+
 ## Local verification
 
 Always unset `DATABASE_URL` before running local checks:

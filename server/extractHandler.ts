@@ -4,13 +4,32 @@ import {
   MAX_PDF_UPLOAD_BYTES,
   normalizeExtractionPayload,
 } from "../src/study/extraction.js";
-import { callGeminiPdfExtraction, GeminiUpstreamError } from "./gemini.js";
+import {
+  callGeminiPdfExtraction,
+  GeminiBillingError,
+  GeminiQuotaError,
+  GeminiTruncatedError,
+  resolveMaxOutputTokens,
+} from "./gemini.js";
 import { InMemoryRateLimiter } from "./rateLimit.js";
+import {
+  createUsageStoreFromEnv,
+  getLosAngelesDay,
+  GLOBAL_DAILY_GEMINI_CAP,
+  hashClientIpForDay,
+  PER_IP_DAILY_GEMINI_CAP,
+  secondsUntilNextLosAngelesDay,
+  type UsageStore,
+} from "./usageStore.js";
 
 export interface ServerEnv {
   /** Server-side only Gemini API key (NEVER expose with a VITE_ prefix) */
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
+  /** Optional output token limit override (clamped to 1024..16384; default 8192) */
+  GEMINI_MAX_OUTPUT_TOKENS?: string;
+  /** Server-side kill switch: set to "true" or "1" to disable PDF extraction immediately */
+  EXTRACTION_DISABLED?: string;
   /** Comma-separated exact allowed browser origins (no wildcards) */
   ALLOWED_ORIGINS?: string;
   /**
@@ -26,11 +45,23 @@ export interface ServerEnv {
   ALLOW_PREVIEW_EXTRACT?: string;
   /** Optional shared secret for non-browser CLI/API callers (never embed in frontend bundle) */
   EXTRACT_AUTH_TOKEN?: string;
+  /** Upstash Redis REST endpoint for atomic persistent daily caps & paid-tier pause */
+  UPSTASH_REDIS_REST_URL?: string;
+  /** Upstash Redis REST bearer token (server-side secret) */
+  UPSTASH_REDIS_REST_TOKEN?: string;
+  /** Optional server-side salt mixed into daily SHA-256 IP hashes */
+  USAGE_IP_HASH_SALT?: string;
+}
+
+export interface BillingPauseState {
+  paused: boolean;
 }
 
 export interface HandlerDeps {
   fetchImpl?: typeof fetch;
   rateLimiter?: InMemoryRateLimiter;
+  usageStore?: UsageStore;
+  billingState?: BillingPauseState;
   now?: () => number;
 }
 
@@ -43,6 +74,9 @@ const DEFAULT_RATE_LIMITER = new InMemoryRateLimiter({
   windowMs: 15 * 60 * 1000,
 });
 
+// Process-local backstop for the paid-tier pause (in addition to persistent Redis pause key)
+const DEFAULT_BILLING_STATE: BillingPauseState = { paused: false };
+
 const SECURITY_HEADERS: Record<string, string> = {
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "DENY",
@@ -50,6 +84,11 @@ const SECURITY_HEADERS: Record<string, string> = {
   "Cache-Control": "no-store",
   "Content-Security-Policy": "default-src 'none'",
 };
+
+export function isExtractionDisabled(env: ServerEnv): boolean {
+  const flag = env.EXTRACTION_DISABLED?.trim().toLowerCase();
+  return flag === "true" || flag === "1";
+}
 
 function parseAllowedOrigins(raw?: string): Set<string> {
   if (!raw) return new Set();
@@ -222,7 +261,7 @@ function checkProtection(
 
 /**
  * Pure request handler for POST /api/extract-study with injectable deps for deterministic tests.
- * Privacy: Kit Forecast never stores or logs uploaded PDF bytes, filenames, or extracted content.
+ * Privacy: Kit Forecast never stores or logs uploaded PDF bytes, filenames, raw IPs, or extracted content.
  */
 export async function handleExtractRequest(
   request: Request,
@@ -252,20 +291,36 @@ export async function handleExtractRequest(
     return jsonResponse(403, { error: "Origin not allowed." }, {});
   }
 
+  // Server-side kill switch to disable extraction immediately without touching secrets
+  if (isExtractionDisabled(env)) {
+    return jsonResponse(
+      503,
+      {
+        error:
+          "PDF extraction is currently disabled. Use the fictional demo or upload a study JSON file instead.",
+      },
+      corsHeaders
+    );
+  }
+
   // Fail-closed deployment protection & preview check
   const protection = checkProtection(request, env);
   if (!protection.ok) {
     return jsonResponse(protection.status, { error: protection.message }, corsHeaders);
   }
 
-  // Best-effort per-instance rate limiting keyed by Vercel's trusted client IP
+  // Existing per-instance 5-per-15-minutes burst rate limit keyed by Vercel's trusted client IP
+  const nowMs = deps.now ? deps.now() : Date.now();
   const clientIp = getTrustedClientIp(request);
   const limiter = deps.rateLimiter ?? DEFAULT_RATE_LIMITER;
-  const rate = limiter.check(clientIp, deps.now ? deps.now() : Date.now());
+  const rate = limiter.check(clientIp, nowMs);
   if (!rate.allowed) {
     return jsonResponse(
       429,
-      { error: "Too many extraction requests. Please wait and try again." },
+      {
+        error:
+          "Too many extraction requests. Please wait a few minutes and try again, or use the fictional demo or upload a study JSON file.",
+      },
       corsHeaders,
       { "Retry-After": String(rate.retryAfterSeconds) }
     );
@@ -278,7 +333,10 @@ export async function handleExtractRequest(
     if (Number.isFinite(contentLength) && contentLength > MAX_MULTIPART_BODY_BYTES) {
       return jsonResponse(
         413,
-        { error: "Uploaded file exceeds the 4 MB PDF size limit." },
+        {
+          error:
+            "Uploaded file exceeds the 4 MB PDF size limit. Try a smaller PDF, or use the fictional demo or upload a study JSON file.",
+        },
         corsHeaders
       );
     }
@@ -298,7 +356,10 @@ export async function handleExtractRequest(
   if (!bodyResult.ok) {
     return jsonResponse(
       413,
-      { error: "Uploaded file exceeds the 4 MB PDF size limit." },
+      {
+        error:
+          "Uploaded file exceeds the 4 MB PDF size limit. Try a smaller PDF, or use the fictional demo or upload a study JSON file.",
+      },
       corsHeaders
     );
   }
@@ -327,7 +388,10 @@ export async function handleExtractRequest(
   if (fileEntry.size > MAX_PDF_UPLOAD_BYTES) {
     return jsonResponse(
       413,
-      { error: "Uploaded file exceeds the 4 MB PDF size limit." },
+      {
+        error:
+          "Uploaded file exceeds the 4 MB PDF size limit. Try a smaller PDF, or use the fictional demo or upload a study JSON file.",
+      },
       corsHeaders
     );
   }
@@ -341,7 +405,10 @@ export async function handleExtractRequest(
   if (bytes.byteLength > MAX_PDF_UPLOAD_BYTES) {
     return jsonResponse(
       413,
-      { error: "Uploaded file exceeds the 4 MB PDF size limit." },
+      {
+        error:
+          "Uploaded file exceeds the 4 MB PDF size limit. Try a smaller PDF, or use the fictional demo or upload a study JSON file.",
+      },
       corsHeaders
     );
   }
@@ -357,18 +424,110 @@ export async function handleExtractRequest(
   if (!env.GEMINI_API_KEY) {
     return jsonResponse(
       503,
-      { error: "Extraction service is not configured yet (missing server secret)." },
+      {
+        error:
+          "Extraction service is not configured yet (missing server secret). Use the fictional demo or upload a study JSON file.",
+      },
+      corsHeaders
+    );
+  }
+
+  // Process-local paid-tier pause backstop
+  const billingState = deps.billingState ?? DEFAULT_BILLING_STATE;
+  if (billingState.paused) {
+    return jsonResponse(
+      503,
+      {
+        error:
+          "PDF extraction is paused to avoid paid-tier usage. Use the fictional demo or upload a study JSON file instead.",
+      },
+      corsHeaders
+    );
+  }
+
+  // Fail closed if persistent counter store is not configured
+  const usageStore = deps.usageStore ?? createUsageStoreFromEnv(env, deps.fetchImpl);
+  if (!usageStore) {
+    return jsonResponse(
+      503,
+      {
+        error:
+          "PDF extraction is temporarily unavailable because usage limits are not configured. Use the fictional demo or upload a study JSON file.",
+      },
+      corsHeaders
+    );
+  }
+
+  // Atomically reserve 1 Gemini call BEFORE calling Gemini so concurrent requests
+  // and multiple instances cannot exceed the global or per-IP daily caps.
+  // Reservations are never refunded, so failed Gemini calls stay counted.
+  const day = getLosAngelesDay(nowMs);
+  const ipHash = await hashClientIpForDay(clientIp, day, env.USAGE_IP_HASH_SALT ?? "");
+  let reservation;
+  try {
+    reservation = await usageStore.reserve({
+      day,
+      ipHash,
+      globalDailyCap: GLOBAL_DAILY_GEMINI_CAP,
+      ipDailyCap: PER_IP_DAILY_GEMINI_CAP,
+    });
+  } catch {
+    reservation = { ok: false as const, reason: "store_unavailable" as const };
+  }
+
+  if (!reservation.ok) {
+    if (reservation.reason === "billing_paused") {
+      billingState.paused = true;
+      return jsonResponse(
+        503,
+        {
+          error:
+            "PDF extraction is paused to avoid paid-tier usage. Use the fictional demo or upload a study JSON file instead.",
+        },
+        corsHeaders
+      );
+    }
+    if (reservation.reason === "global_daily_cap") {
+      return jsonResponse(
+        429,
+        {
+          error:
+            "Daily PDF extraction limit reached for today (America/Los_Angeles). Try again tomorrow, or use the fictional demo or upload a study JSON file.",
+        },
+        corsHeaders,
+        { "Retry-After": String(secondsUntilNextLosAngelesDay(nowMs)) }
+      );
+    }
+    if (reservation.reason === "ip_daily_cap") {
+      return jsonResponse(
+        429,
+        {
+          error:
+            "Your daily PDF extraction limit has been reached for today (America/Los_Angeles). Try again tomorrow, or use the fictional demo or upload a study JSON file.",
+        },
+        corsHeaders,
+        { "Retry-After": String(secondsUntilNextLosAngelesDay(nowMs)) }
+      );
+    }
+    return jsonResponse(
+      503,
+      {
+        error:
+          "PDF extraction is temporarily unavailable because usage limits could not be verified. Try again later, or use the fictional demo or upload a study JSON file.",
+      },
       corsHeaders
     );
   }
 
   const sourcePageCount = estimatePdfPageCount(bytes);
+  const maxOutputTokens = resolveMaxOutputTokens(env.GEMINI_MAX_OUTPUT_TOKENS);
 
   try {
     const rawModelOutput = await callGeminiPdfExtraction({
       apiKey: env.GEMINI_API_KEY,
       model: env.GEMINI_MODEL || DEFAULT_MODEL,
       pdfBytes: bytes,
+      maxOutputTokens,
       fetchImpl: deps.fetchImpl,
       signal: request.signal,
     });
@@ -381,12 +540,38 @@ export async function handleExtractRequest(
     );
     return jsonResponse(200, normalized, corsHeaders);
   } catch (err) {
-    if (err instanceof GeminiUpstreamError && err.status === 429) {
+    if (err instanceof GeminiBillingError) {
+      billingState.paused = true;
+      try {
+        await usageStore.setBillingPaused(`paid_tier_signal:${day}`);
+      } catch {
+        // Best effort: in-memory pause backstop is already engaged for this instance.
+      }
+      return jsonResponse(
+        503,
+        {
+          error:
+            "PDF extraction is paused to avoid paid-tier usage. Use the fictional demo or upload a study JSON file instead.",
+        },
+        corsHeaders
+      );
+    }
+    if (err instanceof GeminiTruncatedError) {
+      return jsonResponse(
+        422,
+        {
+          error:
+            "The extracted study plan was truncated because it exceeded the output token limit. Try a shorter PDF excerpt, or use the fictional demo or upload a study JSON file.",
+        },
+        corsHeaders
+      );
+    }
+    if (err instanceof GeminiQuotaError) {
       return jsonResponse(
         429,
         {
           error:
-            "Gemini free-tier quota is temporarily exhausted. Wait a minute and try again, or use the fictional demo or JSON upload.",
+            "Gemini free-tier quota is temporarily exhausted. Wait a minute and try again, or use the fictional demo or upload a study JSON file.",
         },
         corsHeaders,
         { "Retry-After": "60" }
@@ -395,7 +580,10 @@ export async function handleExtractRequest(
     // Generic error response: never echo document bytes, stack traces, or upstream credentials
     return jsonResponse(
       502,
-      { error: "Could not extract a study plan from the PDF. Try again or upload a study JSON file." },
+      {
+        error:
+          "Could not extract a study plan from the PDF. Try again, or use the fictional demo or upload a study JSON file.",
+      },
       corsHeaders
     );
   }

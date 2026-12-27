@@ -87,6 +87,7 @@ Items marked **Proposed** are ideas that Mike has not decided on yet.
 | M6-10 | Prepare Kit Forecast for private Vercel Hobby hosting: replace obsolete Cloudflare Worker with single-project Node.js Vercel Function (`api/extract-study.ts` + `server/`), fail-closed `VERCEL_AUTH_PROTECTION_ENABLED` & exact `ALLOWED_ORIGINS`, preview deployments blocked by default, `git.deploymentEnabled: false`, Vercel trusted IP (`x-vercel-forwarded-for` / `x-real-ip`), updated tests & docs | Backend / Hosting | Done |
 
 | M6-11 | PR #3 Architect REV-073 & QA fixes: explicit `.js` ESM extensions throughout Vercel Function import chain + `verify:api` NodeNext ESM compile-and-load CI check, forward `request.signal` to Gemini upstream call, preserve specific `403` error messages (disabled preview / disallowed origin) in `SetupScreen.tsx` | Backend / QA | Done |
+| M6-12 | Persistent daily Gemini usage limits & free-tier guardrails: Upstash Redis REST + atomic Lua `EVAL` store (100 global calls / `America/Los_Angeles` day, 15 per-IP calls / `America/Los_Angeles` day with daily-rotated SHA-256 IP hashes, fail-closed when unconfigured or unavailable, counts failed calls), `maxOutputTokens: 8192` + `MAX_TOKENS` `422` truncation handling, persistent paid-tier/billing pause (no retries or paid-model fallback), `EXTRACTION_DISABLED` server-side kill switch, kept 5/15-min burst limit & 4 MB cap, clear errors pointing to fictional demo or JSON upload | Backend / Hardening | Done |
 
 ## M7 Proposed future ideas
 

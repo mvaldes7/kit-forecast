@@ -40,7 +40,7 @@ Kit Forecast serves both the Vite frontend and a Node.js Vercel Function (`/api/
 
 - **Vercel Authentication ("All Deployments"):** Available on Vercel Hobby. **Honest limitation:** a Vercel Function cannot programmatically inspect the Vercel Dashboard's Deployment Protection settings at runtime, because Vercel Authentication runs at the edge before invoking the function. To prevent accidental unconfigured public exposure, `api/extract-study.ts` fails closed (`503`) unless `VERCEL_AUTH_PROTECTION_ENABLED=true` (or `EXTRACT_AUTH_TOKEN` for local/CLI testing) is explicitly configured alongside an exact `ALLOWED_ORIGINS` allowlist (no `*` or `*.vercel.app` wildcards).
 - **Preview deployments disabled by default:** `vercel.json` sets `"git": { "deploymentEnabled": false }` so no automatic Git deployments or PR previews run without explicit approval. Even if a preview deployment is created manually, `/api/extract-study` rejects `VERCEL_ENV=preview` with `403` unless `ALLOW_PREVIEW_EXTRACT=true` and the exact preview origin is listed in `ALLOWED_ORIGINS`.
-- **Rate limiting:** Uses Vercel's trusted client IP header (`x-vercel-forwarded-for`, falling back to `x-real-ip`; never raw `x-forwarded-for`) with an in-memory sliding window (5 requests / 15 minutes). **Serverless limitation:** Vercel Functions scale to zero when idle and can run across multiple warm Fluid Compute instances, so in-memory rate limiting is best-effort per warm instance rather than a globally consistent quota. For private single-owner use behind Vercel Authentication this guards against accidental bursts; if ever opened publicly, add Vercel Firewall rate-limiting rules or an external Redis store.
+- **Rate limiting & persistent daily usage caps:** Uses Vercel's trusted client IP header (`x-vercel-forwarded-for`, falling back to `x-real-ip`; never raw `x-forwarded-for`). Combines the existing per-instance burst limiter (**5 requests / 15 minutes** per IP) with persistent, atomic daily counters stored in **Upstash Redis (free tier, REST API + Lua `EVAL`)**: **100 Gemini calls per `America/Los_Angeles` day globally** and **15 calls per IP per `America/Los_Angeles` day** (IPs are SHA-256 hashed with a daily-rotating key so raw IPs are never stored). Usage is reserved atomically before calling Gemini, every call sent to Gemini counts (including failed ones), and if the counter store is unconfigured or unavailable the endpoint fails closed (`503`) without calling Gemini.
 
 ### Private Vercel Hobby setup order (do NOT deploy before Step 2)
 
@@ -53,6 +53,17 @@ Kit Forecast serves both the Vite frontend and a Node.js Vercel Function (`/api/
    - `GEMINI_MODEL` — optional, defaults to `gemini-3.5-flash-lite`
    - Leave `ALLOW_PREVIEW_EXTRACT` unset/`false` and leave `EXTRACT_AUTH_TOKEN` unset unless non-browser CLI access is needed.
 4. **Deploy explicitly** after Mike's approval (e.g., `vercel deploy --prod`), verify signed-out visitors are blocked on **every deployment URL** (production domain, custom domains, and unique deployment URLs), test an authenticated synthetic PDF near 4 MB, and confirm Gemini AI Studio free-tier quotas. If Vercel Authentication is ever turned off later, remove `VERCEL_AUTH_PROTECTION_ENABLED` and redeploy first.
+
+### Persistent usage limits, output cap, and paid-tier pause
+
+- **Persistent store (Upstash Redis free tier):** Chosen over a full SQL database because Kit Forecast has no database today, Upstash Redis is available on the Vercel Marketplace free tier (500k commands/month, no 7-day inactivity pause), works over HTTPS REST with zero extra npm dependencies, and executes a single atomic Lua `EVAL` script so concurrent requests across multiple serverless instances cannot exceed the caps.
+- **Daily caps (`America/Los_Angeles`):** **100** global Gemini calls/day and **15** calls/day per hashed IP (3 full 15-minute burst windows of 5 requests — enough for an active lab-manual iteration session while keeping any single IP to at most 15% of the daily global budget).
+- **Required Upstash env vars (Production, server-side only):**
+  - `UPSTASH_REDIS_REST_URL` — Upstash Redis REST HTTPS endpoint
+  - `UPSTASH_REDIS_REST_TOKEN` — Upstash Redis REST bearer token (Sensitive)
+  - `USAGE_IP_HASH_SALT` — optional server-side salt mixed into daily SHA-256 IP hashes
+- **Output token limit & truncation handling:** Every Gemini call sets `maxOutputTokens: 8192` (overridable via `GEMINI_MAX_OUTPUT_TOKENS`, clamped to `1024..16384`). If Gemini returns `finishReason: "MAX_TOKENS"`, the endpoint returns `422` with a clear message pointing users to a shorter PDF excerpt, the fictional demo, or study JSON upload.
+- **Paid-tier pause & kill switch:** Any billing or paid-tier signal from Gemini (HTTP `402`, `PAYMENT_REQUIRED`, or explicit billing/paid-tier errors — distinct from free-tier `429` / `RESOURCE_EXHAUSTED` quota errors) immediately pauses extraction persistently in Redis (`kf:extract:billing_paused`) and in memory, with **no retries and no fallback to paid models**. Setting `EXTRACTION_DISABLED=true` (or `1`) disables PDF extraction immediately on the server without removing secrets.
 
 ## Local development
 

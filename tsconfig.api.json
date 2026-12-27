@@ -17,6 +17,7 @@
     "server/extractHandler.ts",
     "server/gemini.ts",
     "server/rateLimit.ts",
+    "server/usageStore.ts",
     "src/study/extraction.ts",
     "src/study/parseStudy.ts",
     "src/study/types.ts"
