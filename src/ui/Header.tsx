@@ -1,0 +1,77 @@
+import type { StudyPlan } from "../study/types";
+
+interface HeaderProps {
+  study: StudyPlan;
+  onOpenEditor: () => void;
+  onToggleControls: () => void;
+  controlsOpen: boolean;
+  onResetDefaults: () => void;
+}
+
+export function Header({
+  study,
+  onOpenEditor,
+  onToggleControls,
+  controlsOpen,
+  onResetDefaults,
+}: HeaderProps) {
+  return (
+    <header className="app-header">
+      <div className="app-header-main">
+        <div className="brand-lockup">
+          <div className="brand-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M9 3h6" />
+              <path d="M10 3v6.5L5.2 18a2 2 0 0 0 1.7 3h10.2a2 2 0 0 0 1.7-3L14 9.5V3" />
+              <path d="M7.5 15h9" />
+            </svg>
+          </div>
+          <div className="min-w-0">
+            <div className="brand-title-row">
+              <h1 className="app-title">Kit Forecast</h1>
+              <span className="study-pill" translate="no">
+                {study.studyCode}
+              </span>
+              {study.isFictional ? (
+                <span className="badge badge-neutral">Fictional example study</span>
+              ) : (
+                <span className="badge badge-accent">Custom study JSON</span>
+              )}
+            </div>
+            <p className="app-subtitle">{study.title}</p>
+          </div>
+        </div>
+
+        <div className="header-actions">
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={onOpenEditor}
+          >
+            Edit or upload study JSON…
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={onResetDefaults}
+          >
+            Reset defaults
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary mobile-controls-toggle"
+            aria-expanded={controlsOpen}
+            aria-controls="controls-panel"
+            onClick={onToggleControls}
+          >
+            {controlsOpen ? "Hide parameters" : "Parameters"}
+          </button>
+        </div>
+      </div>
+
+      <p className="planning-notice">
+        Planning estimates from synthetic data and user-set loss assumptions. Not a validated system and not for regulated use.
+      </p>
+    </header>
+  );
+}

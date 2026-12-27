@@ -1,0 +1,109 @@
+export type StorageCondition =
+  | "ambient"
+  | "refrigerated"
+  | "frozen_20"
+  | "ultra_low_80";
+
+export interface DestinationSpec {
+  id: string;
+  name: string;
+  shortName: string;
+  role: string;
+  location: string;
+}
+
+export interface TubeTypeSpec {
+  code: string;
+  label: string;
+  volumeMl: number;
+  matrix: string;
+  defaultStorage: StorageCondition;
+  defaultStabilityHours: number;
+}
+
+export interface AliquotSpec {
+  id: string;
+  label: string;
+  destinationId: string;
+  volumeMl?: number;
+  storageOverride?: StorageCondition;
+  stabilityHoursOverride?: number;
+}
+
+export type TubeRouting =
+  | {
+      mode: "direct";
+      destinationId: string;
+    }
+  | {
+      mode: "split";
+      aliquots: AliquotSpec[];
+    };
+
+export interface VisitCollectionSpec {
+  tubeCode: string;
+  tubesPerVisit: number;
+  storageCondition: StorageCondition;
+  stabilityHours: number;
+  routing: TubeRouting;
+}
+
+export interface VisitSpec {
+  id: string;
+  name: string;
+  dayOffset: number;
+  isScreening?: boolean;
+  collections: VisitCollectionSpec[];
+}
+
+export interface EnrollmentParams {
+  subjectCount: number;
+  siteCount: number;
+  startDate: string; // YYYY-MM-DD (UTC)
+  enrollmentWeeks: number;
+  screeningFailureRate: number; // 0..0.9
+  dropoutRate: number; // 0..0.9
+}
+
+export interface LossAssumptions {
+  seed: number;
+  iterations: number;
+  missedCollection: number; // 0..1
+  improperStorage: number; // 0..1
+  transitLoss: number; // 0..1 (per shipment)
+  destruction: number; // 0..1
+  stabilityExpiry: number; // 0..1
+}
+
+export interface StudyPlan {
+  schemaVersion: 1;
+  studyCode: string;
+  title: string;
+  isFictional: boolean;
+  description: string;
+  centralLabName: string;
+  destinations: DestinationSpec[];
+  tubeTypes: TubeTypeSpec[];
+  visits: VisitSpec[];
+  defaultEnrollment: EnrollmentParams;
+  defaultAssumptions: LossAssumptions;
+}
+
+export interface StudyValidationError {
+  path: string;
+  message: string;
+}
+
+export type ParseStudyResult =
+  | { ok: true; study: StudyPlan }
+  | { ok: false; errors: StudyValidationError[] };
+
+export const STORAGE_LABELS: Record<StorageCondition, string> = {
+  ambient: "Ambient (15–25 °C)",
+  refrigerated: "Refrigerated (2–8 °C)",
+  frozen_20: "Frozen (−20 °C)",
+  ultra_low_80: "Ultra-low (−80 °C)",
+};
+
+export const MAX_STUDY_UPLOAD_BYTES = 512 * 1024; // 512 KB cap
+export const MAX_GENERATED_PRIMARY_TUBES = 50_000;
