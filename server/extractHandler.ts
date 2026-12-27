@@ -28,7 +28,7 @@ export interface ServerEnv {
   GEMINI_MODEL?: string;
   /** Optional output token limit override (clamped to 1024..16384; default 8192) */
   GEMINI_MAX_OUTPUT_TOKENS?: string;
-  /** Server-side kill switch: set to "true" or "1" to disable PDF extraction immediately */
+  /** Server-side kill switch: set to "true" or "1" to disable PDF extraction (on Vercel, changing env vars requires a redeploy) */
   EXTRACTION_DISABLED?: string;
   /** Comma-separated exact allowed browser origins (no wildcards) */
   ALLOWED_ORIGINS?: string;
@@ -49,12 +49,19 @@ export interface ServerEnv {
   UPSTASH_REDIS_REST_URL?: string;
   /** Upstash Redis REST bearer token (server-side secret) */
   UPSTASH_REDIS_REST_TOKEN?: string;
-  /** Optional server-side salt mixed into daily SHA-256 IP hashes */
+  /** Recommended random secret salt mixed into daily SHA-256 IP hashes so IPv4 addresses cannot be recovered from hashes */
   USAGE_IP_HASH_SALT?: string;
 }
 
 export interface BillingPauseState {
-  paused: boolean;
+  /**
+   * Non-null ONLY when this instance observed a billing/paid-tier signal and could not
+   * yet persist the pause to Redis. While set, this instance stays paused and retries
+   * persisting the pause on subsequent requests until Redis confirms it.
+   * Once Redis holds the pause key, Redis is the source of truth so deleting the key
+   * resumes existing warm instances automatically.
+   */
+  pendingPauseReason: string | null;
 }
 
 export interface HandlerDeps {
@@ -74,8 +81,8 @@ const DEFAULT_RATE_LIMITER = new InMemoryRateLimiter({
   windowMs: 15 * 60 * 1000,
 });
 
-// Process-local backstop for the paid-tier pause (in addition to persistent Redis pause key)
-const DEFAULT_BILLING_STATE: BillingPauseState = { paused: false };
+// Process-local backstop only when persisting a billing pause to Redis failed
+const DEFAULT_BILLING_STATE: BillingPauseState = { pendingPauseReason: null };
 
 const SECURITY_HEADERS: Record<string, string> = {
   "X-Content-Type-Options": "nosniff",
@@ -291,7 +298,7 @@ export async function handleExtractRequest(
     return jsonResponse(403, { error: "Origin not allowed." }, {});
   }
 
-  // Server-side kill switch to disable extraction immediately without touching secrets
+  // Server-side kill switch (on Vercel, changing env vars requires a redeploy)
   if (isExtractionDisabled(env)) {
     return jsonResponse(
       503,
@@ -432,19 +439,6 @@ export async function handleExtractRequest(
     );
   }
 
-  // Process-local paid-tier pause backstop
-  const billingState = deps.billingState ?? DEFAULT_BILLING_STATE;
-  if (billingState.paused) {
-    return jsonResponse(
-      503,
-      {
-        error:
-          "PDF extraction is paused to avoid paid-tier usage. Use the fictional demo or upload a study JSON file instead.",
-      },
-      corsHeaders
-    );
-  }
-
   // Fail closed if persistent counter store is not configured
   const usageStore = deps.usageStore ?? createUsageStoreFromEnv(env, deps.fetchImpl);
   if (!usageStore) {
@@ -453,6 +447,28 @@ export async function handleExtractRequest(
       {
         error:
           "PDF extraction is temporarily unavailable because usage limits are not configured. Use the fictional demo or upload a study JSON file.",
+      },
+      corsHeaders
+    );
+  }
+
+  // If this instance previously failed to persist a billing pause to Redis, keep it paused
+  // and retry persisting the pause so all other instances learn about it as soon as Redis recovers.
+  const billingState = deps.billingState ?? DEFAULT_BILLING_STATE;
+  if (billingState.pendingPauseReason !== null) {
+    try {
+      const persisted = await usageStore.setBillingPaused(billingState.pendingPauseReason);
+      if (persisted) {
+        billingState.pendingPauseReason = null;
+      }
+    } catch {
+      // Keep pendingPauseReason set so the next request retries again.
+    }
+    return jsonResponse(
+      503,
+      {
+        error:
+          "PDF extraction is paused to avoid paid-tier usage. Use the fictional demo or upload a study JSON file instead.",
       },
       corsHeaders
     );
@@ -477,7 +493,6 @@ export async function handleExtractRequest(
 
   if (!reservation.ok) {
     if (reservation.reason === "billing_paused") {
-      billingState.paused = true;
       return jsonResponse(
         503,
         {
@@ -541,12 +556,15 @@ export async function handleExtractRequest(
     return jsonResponse(200, normalized, corsHeaders);
   } catch (err) {
     if (err instanceof GeminiBillingError) {
-      billingState.paused = true;
+      const pauseReason = `paid_tier_signal:${day}`;
+      let persisted = false;
       try {
-        await usageStore.setBillingPaused(`paid_tier_signal:${day}`);
+        persisted = await usageStore.setBillingPaused(pauseReason);
       } catch {
-        // Best effort: in-memory pause backstop is already engaged for this instance.
+        persisted = false;
       }
+      // Only keep a local unsynced backstop if Redis did not confirm the pause write.
+      billingState.pendingPauseReason = persisted ? null : pauseReason;
       return jsonResponse(
         503,
         {

@@ -21,7 +21,8 @@ export interface UsageReserveInput {
 
 export interface UsageStore {
   reserve(input: UsageReserveInput): Promise<UsageReserveResult>;
-  setBillingPaused(reason: string): Promise<void>;
+  /** Returns true when the pause was persisted to the shared store, false otherwise. */
+  setBillingPaused(reason: string): Promise<boolean>;
 }
 
 const LA_DATE_PARTS_FORMATTER = new Intl.DateTimeFormat("en-US", {
@@ -29,14 +30,6 @@ const LA_DATE_PARTS_FORMATTER = new Intl.DateTimeFormat("en-US", {
   year: "numeric",
   month: "2-digit",
   day: "2-digit",
-});
-
-const LA_TIME_PARTS_FORMATTER = new Intl.DateTimeFormat("en-US", {
-  timeZone: "America/Los_Angeles",
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-  hourCycle: "h23",
 });
 
 /**
@@ -51,16 +44,25 @@ export function getLosAngelesDay(nowMs: number = Date.now()): string {
 }
 
 /**
- * Approximate seconds remaining until the next America/Los_Angeles midnight (minimum 60 s),
- * used for Retry-After headers when a daily cap is reached.
+ * Exact seconds remaining until the next America/Los_Angeles midnight (minimum 60 s),
+ * accounting for 23-hour spring-forward and 25-hour fall-back daylight-saving days.
  */
 export function secondsUntilNextLosAngelesDay(nowMs: number = Date.now()): number {
-  const parts = LA_TIME_PARTS_FORMATTER.formatToParts(new Date(nowMs));
-  const hour = Number(parts.find((p) => p.type === "hour")?.value ?? "0");
-  const minute = Number(parts.find((p) => p.type === "minute")?.value ?? "0");
-  const second = Number(parts.find((p) => p.type === "second")?.value ?? "0");
-  const elapsed = hour * 3600 + minute * 60 + second;
-  return Math.max(60, 86_400 - elapsed);
+  const currentDay = getLosAngelesDay(nowMs);
+  let low = Math.floor(nowMs / 1000) * 1000;
+  let high = low + 26 * 3600 * 1000;
+
+  while (high - low > 1000) {
+    const mid = Math.floor((low + high) / 2000) * 1000;
+    if (getLosAngelesDay(mid) === currentDay) {
+      low = mid;
+    } else {
+      high = mid;
+    }
+  }
+
+  const remainingSeconds = Math.ceil((high - nowMs) / 1000);
+  return Math.max(60, remainingSeconds);
 }
 
 /**
@@ -127,6 +129,10 @@ export interface UpstashRedisUsageStoreOptions {
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
   keyPrefix?: string;
+  /** Backoff delays (ms) between retry attempts when persisting a billing pause. */
+  pauseRetryDelaysMs?: number[];
+  /** Optional logger for non-sensitive operational warnings (never logs secrets or user data). */
+  logError?: (message: string) => void;
 }
 
 /**
@@ -139,6 +145,8 @@ export class UpstashRedisUsageStore implements UsageStore {
   private readonly fetchImpl: typeof fetch;
   private readonly timeoutMs: number;
   private readonly keyPrefix: string;
+  private readonly pauseRetryDelaysMs: number[];
+  private readonly logError: (message: string) => void;
 
   constructor(options: UpstashRedisUsageStoreOptions) {
     this.restUrl = options.restUrl.replace(/\/+$/, "");
@@ -146,6 +154,8 @@ export class UpstashRedisUsageStore implements UsageStore {
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.timeoutMs = options.timeoutMs ?? 5_000;
     this.keyPrefix = options.keyPrefix ?? "kf:extract";
+    this.pauseRetryDelaysMs = options.pauseRetryDelaysMs ?? [100, 250];
+    this.logError = options.logError ?? ((msg) => console.error(msg));
   }
 
   private pauseKey(): string {
@@ -217,9 +227,23 @@ export class UpstashRedisUsageStore implements UsageStore {
     return { ok: false, reason: "store_unavailable" };
   }
 
-  async setBillingPaused(reason: string): Promise<void> {
+  async setBillingPaused(reason: string): Promise<boolean> {
     const safeReason = reason.slice(0, 120);
-    await this.runCommand(["SET", this.pauseKey(), safeReason]);
+    const totalAttempts = 1 + this.pauseRetryDelaysMs.length;
+    for (let attempt = 0; attempt < totalAttempts; attempt++) {
+      const res = await this.runCommand(["SET", this.pauseKey(), safeReason]);
+      if (res.ok && res.result === "OK") {
+        return true;
+      }
+      const delayMs = this.pauseRetryDelaysMs[attempt];
+      if (delayMs !== undefined && delayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
+    }
+    this.logError(
+      "kit-forecast: failed to persist Gemini billing pause to Upstash Redis after retries; instance remains locally paused."
+    );
+    return false;
   }
 }
 
@@ -287,9 +311,15 @@ export class InMemoryUsageStore implements UsageStore {
     return { ok: true, globalCount: nextG, ipCount: nextIp };
   }
 
-  async setBillingPaused(reason: string): Promise<void> {
+  async setBillingPaused(reason: string): Promise<boolean> {
     this.billingPaused = true;
     this.billingPauseReason = reason;
+    return true;
+  }
+
+  clearBillingPaused(): void {
+    this.billingPaused = false;
+    this.billingPauseReason = null;
   }
 
   getBillingPauseReason(): string | null {

@@ -157,7 +157,7 @@ describe("Vercel Node.js Function /api/extract-study (fail-closed protection & o
       fetchImpl: mockFetch,
       rateLimiter: new InMemoryRateLimiter({ maxRequests: 5, windowMs: 60_000 }),
       usageStore: new InMemoryUsageStore(),
-      billingState: { paused: false },
+      billingState: { pendingPauseReason: null },
     });
     expect(rAllowed.status).toBe(200);
   });
@@ -254,7 +254,7 @@ describe("Vercel Node.js Function /api/extract-study (fail-closed protection & o
       fetchImpl: mockFetch,
       rateLimiter: new InMemoryRateLimiter({ maxRequests: 5, windowMs: 60_000 }),
       usageStore: new InMemoryUsageStore(),
-      billingState: { paused: false },
+      billingState: { pendingPauseReason: null },
     });
 
     expect(res.status).toBe(200);
@@ -318,7 +318,7 @@ describe("Vercel Node.js Function /api/extract-study (fail-closed protection & o
       fetchImpl: mockFetch,
       rateLimiter: new InMemoryRateLimiter({ maxRequests: 5, windowMs: 60_000 }),
       usageStore: new InMemoryUsageStore(),
-      billingState: { paused: false },
+      billingState: { pendingPauseReason: null },
     });
     expect(res.status).toBe(429);
     const data = (await res.json()) as { error: string };
@@ -359,7 +359,7 @@ describe("Vercel Node.js Function /api/extract-study (fail-closed protection & o
       fetchImpl: mockFetch,
       rateLimiter: new InMemoryRateLimiter({ maxRequests: 5, windowMs: 60_000 }),
       usageStore: new InMemoryUsageStore(),
-      billingState: { paused: false },
+      billingState: { pendingPauseReason: null },
     });
     expect(res.status).toBe(200);
     const data = (await res.json()) as {
@@ -463,7 +463,7 @@ describe("Upstream cancellation forwarding", () => {
       fetchImpl: mockFetch,
       rateLimiter: new InMemoryRateLimiter({ maxRequests: 5, windowMs: 60_000 }),
       usageStore: new InMemoryUsageStore(),
-      billingState: { paused: false },
+      billingState: { pendingPauseReason: null },
     });
     expect(seenSignal).toBeDefined();
     expect(seenSignal?.aborted).toBe(true);
@@ -508,7 +508,7 @@ describe("Persistent daily usage limits, output token cap, paid-tier pause, and 
           return makeOkGeminiResponse();
         },
         rateLimiter: new InMemoryRateLimiter({ maxRequests: 10, windowMs: 60_000 }),
-        billingState: { paused: false },
+        billingState: { pendingPauseReason: null },
       }
     );
     expect(res.status).toBe(503);
@@ -524,7 +524,7 @@ describe("Persistent daily usage limits, output token cap, paid-tier pause, and 
       async reserve() {
         return { ok: false, reason: "store_unavailable" };
       },
-      async setBillingPaused() {},
+      async setBillingPaused() { return true; },
     };
 
     const res = await handleExtractRequest(
@@ -537,7 +537,7 @@ describe("Persistent daily usage limits, output token cap, paid-tier pause, and 
         },
         rateLimiter: new InMemoryRateLimiter({ maxRequests: 10, windowMs: 60_000 }),
         usageStore: failingStore,
-        billingState: { paused: false },
+        billingState: { pendingPauseReason: null },
       }
     );
     expect(res.status).toBe(503);
@@ -554,7 +554,7 @@ describe("Persistent daily usage limits, output token cap, paid-tier pause, and 
         storeCalled = true;
         return { ok: true, globalCount: 1, ipCount: 1 };
       },
-      async setBillingPaused() {},
+      async setBillingPaused() { return true; },
     };
 
     for (const flag of ["true", "1"]) {
@@ -568,7 +568,7 @@ describe("Persistent daily usage limits, output token cap, paid-tier pause, and 
           },
           rateLimiter: new InMemoryRateLimiter({ maxRequests: 10, windowMs: 60_000 }),
           usageStore: spyStore,
-          billingState: { paused: false },
+          billingState: { pendingPauseReason: null },
         }
       );
       expect(res.status).toBe(503);
@@ -597,7 +597,7 @@ describe("Persistent daily usage limits, output token cap, paid-tier pause, and 
           },
           rateLimiter: new InMemoryRateLimiter({ maxRequests: 100, windowMs: 60_000 }),
           usageStore: store,
-          billingState: { paused: false },
+          billingState: { pendingPauseReason: null },
           now: () => nowMs,
         }
       );
@@ -616,7 +616,7 @@ describe("Persistent daily usage limits, output token cap, paid-tier pause, and 
         },
         rateLimiter: new InMemoryRateLimiter({ maxRequests: 100, windowMs: 60_000 }),
         usageStore: store,
-        billingState: { paused: false },
+        billingState: { pendingPauseReason: null },
         now: () => nowMs,
       }
     );
@@ -639,7 +639,7 @@ describe("Persistent daily usage limits, output token cap, paid-tier pause, and 
         },
         rateLimiter: new InMemoryRateLimiter({ maxRequests: 100, windowMs: 60_000 }),
         usageStore: store,
-        billingState: { paused: false },
+        billingState: { pendingPauseReason: null },
         now: () => nowMs,
       }
     );
@@ -665,7 +665,7 @@ describe("Persistent daily usage limits, output token cap, paid-tier pause, and 
           },
           rateLimiter: new InMemoryRateLimiter({ maxRequests: 100, windowMs: 60_000 }),
           usageStore: store,
-          billingState: { paused: false },
+          billingState: { pendingPauseReason: null },
           now: () => nowMs,
         }
       );
@@ -685,7 +685,7 @@ describe("Persistent daily usage limits, output token cap, paid-tier pause, and 
             },
             rateLimiter: new InMemoryRateLimiter({ maxRequests: 100, windowMs: 60_000 }),
             usageStore: store,
-            billingState: { paused: false },
+            billingState: { pendingPauseReason: null },
             now: () => nowMs,
           }
         )
@@ -709,7 +709,7 @@ describe("Persistent daily usage limits, output token cap, paid-tier pause, and 
       {
         rateLimiter: new InMemoryRateLimiter({ maxRequests: 20, windowMs: 60_000 }),
         usageStore: store,
-        billingState: { paused: false },
+        billingState: { pendingPauseReason: null },
         now: () => nowMs,
       }
     );
@@ -724,7 +724,7 @@ describe("Persistent daily usage limits, output token cap, paid-tier pause, and 
         fetchImpl: async () => new Response("server error", { status: 500 }),
         rateLimiter: new InMemoryRateLimiter({ maxRequests: 20, windowMs: 60_000 }),
         usageStore: store,
-        billingState: { paused: false },
+        billingState: { pendingPauseReason: null },
         now: () => nowMs,
       }
     );
@@ -749,7 +749,7 @@ describe("Persistent daily usage limits, output token cap, paid-tier pause, and 
           ),
         rateLimiter: new InMemoryRateLimiter({ maxRequests: 20, windowMs: 60_000 }),
         usageStore: store,
-        billingState: { paused: false },
+        billingState: { pendingPauseReason: null },
         now: () => nowMs,
       }
     );
@@ -786,7 +786,7 @@ describe("Persistent daily usage limits, output token cap, paid-tier pause, and 
         },
         rateLimiter: new InMemoryRateLimiter({ maxRequests: 10, windowMs: 60_000 }),
         usageStore: store,
-        billingState: { paused: false },
+        billingState: { pendingPauseReason: null },
         now: () => Date.parse("2026-12-27T18:00:00Z"),
       }
     );
@@ -804,7 +804,7 @@ describe("Persistent daily usage limits, output token cap, paid-tier pause, and 
 
   it("pauses extraction persistently on a billing/paid-tier signal with no retries or fallback", async () => {
     const store = new InMemoryUsageStore();
-    const billingState = { paused: false };
+    const billingState = { pendingPauseReason: null as string | null };
     let geminiCalls = 0;
 
     const first = await handleExtractRequest(
@@ -833,7 +833,8 @@ describe("Persistent daily usage limits, output token cap, paid-tier pause, and 
 
     expect(first.status).toBe(503);
     expect(geminiCalls).toBe(1); // No retry or fallback
-    expect(billingState.paused).toBe(true);
+    // Persisted cleanly to Redis, so no unsynced local backstop is needed
+    expect(billingState.pendingPauseReason).toBeNull();
     expect(store.isBillingPaused()).toBe(true);
     const firstBody = (await first.json()) as { error: string };
     expect(firstBody.error.toLowerCase()).toContain("paused");
@@ -850,12 +851,170 @@ describe("Persistent daily usage limits, output token cap, paid-tier pause, and 
         },
         rateLimiter: new InMemoryRateLimiter({ maxRequests: 10, windowMs: 60_000 }),
         usageStore: store,
-        billingState: { paused: false },
+        billingState: { pendingPauseReason: null },
         now: () => Date.parse("2026-12-27T18:05:00Z"),
       }
     );
 
     expect(second.status).toBe(503);
     expect(geminiCalls).toBe(1); // Gemini never called again
+  });
+
+  it("retries persisting a failed billing pause on the next request so other instances pause, without exceeding daily caps", async () => {
+    const inner = new InMemoryUsageStore();
+    let allowPauseWrite = false;
+    const flakyStore: UsageStore = {
+      reserve: (input) => inner.reserve(input),
+      async setBillingPaused(reason) {
+        if (!allowPauseWrite) return false;
+        return inner.setBillingPaused(reason);
+      },
+    };
+
+    const instanceAState = { pendingPauseReason: null as string | null };
+    const instanceBState = { pendingPauseReason: null as string | null };
+    let geminiCalls = 0;
+
+    // 1. Instance A gets a 402 billing signal while Redis SET fails
+    const r1 = await handleExtractRequest(
+      makePdfRequest(FICTIONAL_PDF_BYTES, { vercelIp: "198.51.100.60" }),
+      VERCEL_PROTECTED_ENV,
+      {
+        fetchImpl: async () => {
+          geminiCalls += 1;
+          return new Response(JSON.stringify({ error: { code: 402, status: "PAYMENT_REQUIRED" } }), {
+            status: 402,
+          });
+        },
+        rateLimiter: new InMemoryRateLimiter({ maxRequests: 10, windowMs: 60_000 }),
+        usageStore: flakyStore,
+        billingState: instanceAState,
+        now: () => Date.parse("2026-12-27T18:00:00Z"),
+      }
+    );
+    expect(r1.status).toBe(503);
+    expect(geminiCalls).toBe(1);
+    expect(instanceAState.pendingPauseReason).toBe("paid_tier_signal:2026-12-27");
+    expect(inner.isBillingPaused()).toBe(false);
+
+    // 2. Redis recovers; next request on Instance A retries persisting the pause without calling Gemini or consuming quota
+    allowPauseWrite = true;
+    const r2 = await handleExtractRequest(
+      makePdfRequest(FICTIONAL_PDF_BYTES, { vercelIp: "198.51.100.61" }),
+      VERCEL_PROTECTED_ENV,
+      {
+        fetchImpl: async () => {
+          geminiCalls += 1;
+          return makeOkGeminiResponse();
+        },
+        rateLimiter: new InMemoryRateLimiter({ maxRequests: 10, windowMs: 60_000 }),
+        usageStore: flakyStore,
+        billingState: instanceAState,
+        now: () => Date.parse("2026-12-27T18:01:00Z"),
+      }
+    );
+    expect(r2.status).toBe(503);
+    expect(geminiCalls).toBe(1);
+    expect(instanceAState.pendingPauseReason).toBeNull();
+    expect(inner.isBillingPaused()).toBe(true);
+    expect(inner.getGlobalCount("2026-12-27")).toBe(1);
+
+    // 3. Instance B now sees the persisted pause in Redis and never calls Gemini
+    const r3 = await handleExtractRequest(
+      makePdfRequest(FICTIONAL_PDF_BYTES, { vercelIp: "198.51.100.62" }),
+      VERCEL_PROTECTED_ENV,
+      {
+        fetchImpl: async () => {
+          geminiCalls += 1;
+          return makeOkGeminiResponse();
+        },
+        rateLimiter: new InMemoryRateLimiter({ maxRequests: 10, windowMs: 60_000 }),
+        usageStore: flakyStore,
+        billingState: instanceBState,
+        now: () => Date.parse("2026-12-27T18:02:00Z"),
+      }
+    );
+    expect(r3.status).toBe(503);
+    expect(geminiCalls).toBe(1);
+  });
+
+  it("resumes existing warm instances automatically once the Redis billing pause key is cleared", async () => {
+    const store = new InMemoryUsageStore();
+    const instanceAState = { pendingPauseReason: null as string | null };
+    const instanceBState = { pendingPauseReason: null as string | null };
+    let geminiCalls = 0;
+
+    // Trigger billing pause on Instance A
+    const rPause = await handleExtractRequest(
+      makePdfRequest(FICTIONAL_PDF_BYTES, { vercelIp: "198.51.100.70" }),
+      VERCEL_PROTECTED_ENV,
+      {
+        fetchImpl: async () => {
+          geminiCalls += 1;
+          return new Response(JSON.stringify({ error: { code: 402, status: "PAYMENT_REQUIRED" } }), {
+            status: 402,
+          });
+        },
+        rateLimiter: new InMemoryRateLimiter({ maxRequests: 10, windowMs: 60_000 }),
+        usageStore: store,
+        billingState: instanceAState,
+        now: () => Date.parse("2026-12-27T18:00:00Z"),
+      }
+    );
+    expect(rPause.status).toBe(503);
+
+    // Instance B observes the pause from Redis
+    const rBlockedB = await handleExtractRequest(
+      makePdfRequest(FICTIONAL_PDF_BYTES, { vercelIp: "198.51.100.71" }),
+      VERCEL_PROTECTED_ENV,
+      {
+        fetchImpl: async () => {
+          geminiCalls += 1;
+          return makeOkGeminiResponse();
+        },
+        rateLimiter: new InMemoryRateLimiter({ maxRequests: 10, windowMs: 60_000 }),
+        usageStore: store,
+        billingState: instanceBState,
+        now: () => Date.parse("2026-12-27T18:01:00Z"),
+      }
+    );
+    expect(rBlockedB.status).toBe(503);
+    expect(geminiCalls).toBe(1);
+
+    // Operator clears kf:extract:billing_paused in Redis -> both existing warm instances resume automatically
+    store.clearBillingPaused();
+
+    const rResumeA = await handleExtractRequest(
+      makePdfRequest(FICTIONAL_PDF_BYTES, { vercelIp: "198.51.100.70" }),
+      VERCEL_PROTECTED_ENV,
+      {
+        fetchImpl: async () => {
+          geminiCalls += 1;
+          return makeOkGeminiResponse();
+        },
+        rateLimiter: new InMemoryRateLimiter({ maxRequests: 10, windowMs: 60_000 }),
+        usageStore: store,
+        billingState: instanceAState,
+        now: () => Date.parse("2026-12-27T18:02:00Z"),
+      }
+    );
+    const rResumeB = await handleExtractRequest(
+      makePdfRequest(FICTIONAL_PDF_BYTES, { vercelIp: "198.51.100.71" }),
+      VERCEL_PROTECTED_ENV,
+      {
+        fetchImpl: async () => {
+          geminiCalls += 1;
+          return makeOkGeminiResponse();
+        },
+        rateLimiter: new InMemoryRateLimiter({ maxRequests: 10, windowMs: 60_000 }),
+        usageStore: store,
+        billingState: instanceBState,
+        now: () => Date.parse("2026-12-27T18:03:00Z"),
+      }
+    );
+
+    expect(rResumeA.status).toBe(200);
+    expect(rResumeB.status).toBe(200);
+    expect(geminiCalls).toBe(3);
   });
 });

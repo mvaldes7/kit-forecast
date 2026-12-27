@@ -61,9 +61,15 @@ Kit Forecast serves both the Vite frontend and a Node.js Vercel Function (`/api/
 - **Required Upstash env vars (Production, server-side only):**
   - `UPSTASH_REDIS_REST_URL` — Upstash Redis REST HTTPS endpoint
   - `UPSTASH_REDIS_REST_TOKEN` — Upstash Redis REST bearer token (Sensitive)
-  - `USAGE_IP_HASH_SALT` — optional server-side salt mixed into daily SHA-256 IP hashes
+  - `USAGE_IP_HASH_SALT` — **strongly recommended** random secret salt (Sensitive) mixed into daily SHA-256 IP hashes; without a secret salt, IPv4 addresses can be recovered from hashes by enumerating the 32-bit IPv4 space
 - **Output token limit & truncation handling:** Every Gemini call sets `maxOutputTokens: 8192` (overridable via `GEMINI_MAX_OUTPUT_TOKENS`, clamped to `1024..16384`). If Gemini returns `finishReason: "MAX_TOKENS"`, the endpoint returns `422` with a clear message pointing users to a shorter PDF excerpt, the fictional demo, or study JSON upload.
-- **Paid-tier pause & kill switch:** Any billing or paid-tier signal from Gemini (HTTP `402`, `PAYMENT_REQUIRED`, or explicit billing/paid-tier errors — distinct from free-tier `429` / `RESOURCE_EXHAUSTED` quota errors) immediately pauses extraction persistently in Redis (`kf:extract:billing_paused`) and in memory, with **no retries and no fallback to paid models**. Setting `EXTRACTION_DISABLED=true` (or `1`) disables PDF extraction immediately on the server without removing secrets.
+- **Paid-tier pause, Gemini key hygiene, & kill switch:**
+  - **Use a free-tier Gemini key with billing disabled:** Always provision `GEMINI_API_KEY` from a Google AI Studio / GCP project **without billing enabled**, because the server-side pause only reacts after Gemini returns a billing/paid-tier error.
+  - **Automatic persistent pause:** Any billing or paid-tier signal from Gemini (HTTP `402`, `PAYMENT_REQUIRED`, or explicit billing/paid-tier errors — distinct from free-tier `429` / `RESOURCE_EXHAUSTED` quota errors) pauses extraction persistently in Redis (`kf:extract:billing_paused`, retried with backoff and logged on failure, and retried on subsequent requests if Redis was unreachable), with **no retries and no fallback to paid models**.
+  - **How to pause & resume extraction:**
+    - **Immediate pause across all live instances (no redeploy):** run `SET kf:extract:billing_paused "manual"` in Upstash Redis.
+    - **Env-var kill switch:** set `EXTRACTION_DISABLED=true` (or `1`) in Vercel Project Settings and **redeploy** (on Vercel, environment variable changes apply only to new deployments).
+    - **Resume:** delete `kf:extract:billing_paused` in Upstash Redis (existing warm instances pick up the change automatically on the next request; if an instance had an unsynced local backstop from a Redis outage, redeploying also clears it). If `EXTRACTION_DISABLED` was enabled, unset it and **redeploy**.
 
 ## Local development
 

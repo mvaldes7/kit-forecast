@@ -23,11 +23,15 @@ describe("America/Los_Angeles day & IP hashing helpers", () => {
     expect(getLosAngelesDay(Date.parse("2026-07-02T07:00:00Z"))).toBe("2026-07-02");
   });
 
-  it("computes positive Retry-After seconds until next America/Los_Angeles midnight", () => {
+  it("computes exact Retry-After seconds until next America/Los_Angeles midnight including DST days", () => {
     // 23:59:30 PST -> clamped to minimum 60 s
     expect(secondsUntilNextLosAngelesDay(Date.parse("2026-12-28T07:59:30Z"))).toBe(60);
-    // 00:00:00 PST -> 86400 s
+    // Normal winter day 00:00:00 PST -> 24 hours (86,400 s)
     expect(secondsUntilNextLosAngelesDay(Date.parse("2026-12-28T08:00:00Z"))).toBe(86_400);
+    // Spring-forward DST day (March 14, 2027 00:00:00 PST) -> 23 hours (82,800 s)
+    expect(secondsUntilNextLosAngelesDay(Date.parse("2027-03-14T08:00:00Z"))).toBe(23 * 3600);
+    // Fall-back DST day (November 7, 2027 00:00:00 PDT) -> 25 hours (90,000 s)
+    expect(secondsUntilNextLosAngelesDay(Date.parse("2027-11-07T07:00:00Z"))).toBe(25 * 3600);
   });
 
   it("hashes client IPs with SHA-256 rotated by day and optional salt (never raw IP)", async () => {
@@ -133,19 +137,44 @@ describe("UpstashRedisUsageStore", () => {
     }
   });
 
-  it("persists billing pause with SET command", async () => {
+  it("persists billing pause with SET command, retries transient failures, and logs if all attempts fail", async () => {
+    let attempts = 0;
     let seenCommand: unknown = null;
-    const store = new UpstashRedisUsageStore({
+    const storeRetryOk = new UpstashRedisUsageStore({
       restUrl: "https://example-redis.upstash.io",
       restToken: "mock-token",
+      pauseRetryDelaysMs: [0, 0],
       fetchImpl: async (_input, init) => {
+        attempts += 1;
         seenCommand = JSON.parse(String(init?.body));
+        if (attempts < 2) {
+          return new Response("temporary outage", { status: 503 });
+        }
         return new Response(JSON.stringify({ result: "OK" }), { status: 200 });
       },
     });
 
-    await store.setBillingPaused("paid_tier_signal:2026-12-27");
+    expect(await storeRetryOk.setBillingPaused("paid_tier_signal:2026-12-27")).toBe(true);
+    expect(attempts).toBe(2);
     expect(seenCommand).toEqual(["SET", "kf:extract:billing_paused", "paid_tier_signal:2026-12-27"]);
+
+    const logged: string[] = [];
+    let failAttempts = 0;
+    const storeAllFail = new UpstashRedisUsageStore({
+      restUrl: "https://example-redis.upstash.io",
+      restToken: "mock-token",
+      pauseRetryDelaysMs: [0, 0],
+      logError: (msg) => logged.push(msg),
+      fetchImpl: async () => {
+        failAttempts += 1;
+        return new Response("down", { status: 500 });
+      },
+    });
+
+    expect(await storeAllFail.setBillingPaused("paid_tier_signal:2026-12-27")).toBe(false);
+    expect(failAttempts).toBe(3);
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toContain("failed to persist Gemini billing pause");
   });
 
   it("createUsageStoreFromEnv returns null when missing or invalid", () => {
