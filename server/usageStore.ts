@@ -1,6 +1,13 @@
+import { neon } from "@neondatabase/serverless";
+
 export const GLOBAL_DAILY_GEMINI_CAP = 100;
 export const PER_IP_DAILY_GEMINI_CAP = 15;
-export const USAGE_KEY_TTL_SECONDS = 48 * 60 * 60;
+export const USAGE_RETENTION_HOURS = 48;
+/**
+ * Default timeout (12 s) for Neon HTTPS SQL requests, allowing enough time
+ * for a Neon Free compute to wake from scale-to-zero sleep.
+ */
+export const DEFAULT_NEON_TIMEOUT_MS = 12_000;
 
 export type UsageRejectReason =
   | "billing_paused"
@@ -19,10 +26,15 @@ export interface UsageReserveInput {
   ipDailyCap: number;
 }
 
+export interface SetBillingPausedOptions {
+  /** Absolute epoch ms deadline (from the same clock as nowMs) to stay inside the function time limit. */
+  deadlineMs?: number;
+}
+
 export interface UsageStore {
   reserve(input: UsageReserveInput): Promise<UsageReserveResult>;
   /** Returns true when the pause was persisted to the shared store, false otherwise. */
-  setBillingPaused(reason: string): Promise<boolean>;
+  setBillingPaused(reason: string, options?: SetBillingPausedOptions): Promise<boolean>;
 }
 
 const LA_DATE_PARTS_FORMATTER = new Intl.DateTimeFormat("en-US", {
@@ -66,7 +78,7 @@ export function secondsUntilNextLosAngelesDay(nowMs: number = Date.now()): numbe
 }
 
 /**
- * Hashes a client IP with SHA-256 scoped to the America/Los_Angeles day (and optional salt)
+ * Hashes a client IP with SHA-256 scoped to the America/Los_Angeles day (and secret salt)
  * so raw IPs are never stored and daily hashes cannot be correlated across days.
  */
 export async function hashClientIpForDay(
@@ -84,141 +96,100 @@ export async function hashClientIpForDay(
   return hex;
 }
 
-/**
- * Atomic Redis Lua script:
- * - KEYS[1]: persistent billing pause key
- * - KEYS[2]: global daily counter key
- * - KEYS[3]: per-IP daily counter key
- * - ARGV[1]: global daily cap
- * - ARGV[2]: per-IP daily cap
- * - ARGV[3]: TTL in seconds for daily counter keys
- *
- * Checks pause and both caps BEFORE incrementing so rejected calls never consume slots,
- * and increments both counters atomically inside a single server-side execution so
- * concurrent requests across multiple serverless instances cannot exceed the caps.
- */
-export const RESERVE_USAGE_LUA = [
-  "if redis.call('EXISTS', KEYS[1]) == 1 then",
-  "  return {'billing_paused', 0, 0}",
-  "end",
-  "local g = tonumber(redis.call('GET', KEYS[2]) or '0')",
-  "local gCap = tonumber(ARGV[1])",
-  "if g >= gCap then",
-  "  return {'global_daily_cap', g, 0}",
-  "end",
-  "local ip = tonumber(redis.call('GET', KEYS[3]) or '0')",
-  "local ipCap = tonumber(ARGV[2])",
-  "if ip >= ipCap then",
-  "  return {'ip_daily_cap', g, ip}",
-  "end",
-  "local ttl = tonumber(ARGV[3])",
-  "local newG = redis.call('INCR', KEYS[2])",
-  "if newG == 1 or redis.call('TTL', KEYS[2]) < 0 then",
-  "  redis.call('EXPIRE', KEYS[2], ttl)",
-  "end",
-  "local newIp = redis.call('INCR', KEYS[3])",
-  "if newIp == 1 or redis.call('TTL', KEYS[3]) < 0 then",
-  "  redis.call('EXPIRE', KEYS[3], ttl)",
-  "end",
-  "return {'ok', newG, newIp}",
-].join("\n");
+export const RESERVE_USAGE_SQL =
+  "SELECT status, global_count, ip_count FROM public.extract_usage_reserve($1::date, $2::text, $3::integer, $4::integer)";
 
-export interface UpstashRedisUsageStoreOptions {
-  restUrl: string;
-  restToken: string;
-  fetchImpl?: typeof fetch;
+export const SET_BILLING_PAUSED_SQL =
+  "SELECT public.extract_usage_set_billing_paused($1::text) AS paused";
+
+export type NeonQueryRunner = (
+  query: string,
+  params: unknown[],
+  signal: AbortSignal
+) => Promise<Record<string, unknown>[]>;
+
+export interface NeonUsageStoreOptions {
+  databaseUrl: string;
+  /** Timeout (ms) per Neon HTTPS SQL call; defaults to 12,000 ms for Neon cold-wake headroom. */
   timeoutMs?: number;
-  keyPrefix?: string;
   /** Backoff delays (ms) between retry attempts when persisting a billing pause. */
   pauseRetryDelaysMs?: number[];
+  /** Injectable query runner for deterministic unit tests. */
+  queryImpl?: NeonQueryRunner;
+  /** Optional clock (epoch ms) for deterministic deadline budget tests. */
+  nowMs?: () => number;
   /** Optional logger for non-sensitive operational warnings (never logs secrets or user data). */
   logError?: (message: string) => void;
 }
 
 /**
- * Persistent usage store backed by Upstash Redis over its HTTPS REST API.
- * Uses zero external npm dependencies and fails closed whenever the store is unreachable.
+ * Persistent usage store backed by Neon Postgres over HTTPS (@neondatabase/serverless).
+ * Calls the least-privilege SECURITY DEFINER RPCs defined in db/migrations/202612270001_extract_usage_limits.sql
+ * and fails closed whenever the database is unconfigured or unreachable.
  */
-export class UpstashRedisUsageStore implements UsageStore {
-  private readonly restUrl: string;
-  private readonly restToken: string;
-  private readonly fetchImpl: typeof fetch;
+export class NeonUsageStore implements UsageStore {
+  private readonly queryRunner: NeonQueryRunner;
   private readonly timeoutMs: number;
-  private readonly keyPrefix: string;
   private readonly pauseRetryDelaysMs: number[];
+  private readonly nowMs: () => number;
   private readonly logError: (message: string) => void;
 
-  constructor(options: UpstashRedisUsageStoreOptions) {
-    this.restUrl = options.restUrl.replace(/\/+$/, "");
-    this.restToken = options.restToken;
-    this.fetchImpl = options.fetchImpl ?? fetch;
-    this.timeoutMs = options.timeoutMs ?? 5_000;
-    this.keyPrefix = options.keyPrefix ?? "kf:extract";
-    this.pauseRetryDelaysMs = options.pauseRetryDelaysMs ?? [100, 250];
+  constructor(options: NeonUsageStoreOptions) {
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_NEON_TIMEOUT_MS;
+    this.pauseRetryDelaysMs = options.pauseRetryDelaysMs ?? [250, 750];
+    this.nowMs = options.nowMs ?? (() => Date.now());
     this.logError = options.logError ?? ((msg) => console.error(msg));
+
+    if (options.queryImpl) {
+      this.queryRunner = options.queryImpl;
+    } else {
+      const sql = neon(options.databaseUrl);
+      this.queryRunner = async (query, params, signal) => {
+        const rows = await sql.query(query, params, { fetchOptions: { signal } });
+        return rows as Record<string, unknown>[];
+      };
+    }
   }
 
-  private pauseKey(): string {
-    return `${this.keyPrefix}:billing_paused`;
-  }
-
-  private globalDayKey(day: string): string {
-    return `${this.keyPrefix}:day:${day}:global`;
-  }
-
-  private ipDayKey(day: string, ipHash: string): string {
-    return `${this.keyPrefix}:day:${day}:ip:${ipHash}`;
-  }
-
-  private async runCommand(command: string[]): Promise<{ ok: true; result: unknown } | { ok: false }> {
+  private async runQuery(
+    query: string,
+    params: unknown[],
+    timeoutMs: number = this.timeoutMs
+  ): Promise<{ ok: true; rows: Record<string, unknown>[] } | { ok: false }> {
+    if (timeoutMs <= 0) {
+      return { ok: false };
+    }
     try {
-      const response = await this.fetchImpl(this.restUrl, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${this.restToken}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(command),
-        signal: AbortSignal.timeout(this.timeoutMs),
-      });
-
-      if (!response.ok) {
+      const signal = AbortSignal.timeout(timeoutMs);
+      const rows = await this.queryRunner(query, params, signal);
+      if (!Array.isArray(rows)) {
         return { ok: false };
       }
-
-      const payload = (await response.json()) as { result?: unknown; error?: unknown };
-      if (payload.error !== undefined && payload.error !== null) {
-        return { ok: false };
-      }
-      return { ok: true, result: payload.result };
+      return { ok: true, rows };
     } catch {
       return { ok: false };
     }
   }
 
   async reserve(input: UsageReserveInput): Promise<UsageReserveResult> {
-    const res = await this.runCommand([
-      "EVAL",
-      RESERVE_USAGE_LUA,
-      "3",
-      this.pauseKey(),
-      this.globalDayKey(input.day),
-      this.ipDayKey(input.day, input.ipHash),
-      String(input.globalDailyCap),
-      String(input.ipDailyCap),
-      String(USAGE_KEY_TTL_SECONDS),
+    const res = await this.runQuery(RESERVE_USAGE_SQL, [
+      input.day,
+      input.ipHash,
+      input.globalDailyCap,
+      input.ipDailyCap,
     ]);
 
-    if (!res.ok || !Array.isArray(res.result) || res.result.length < 1) {
+    if (!res.ok || res.rows.length < 1) {
       return { ok: false, reason: "store_unavailable" };
     }
 
-    const status = res.result[0];
+    const row = res.rows[0];
+    const status = row?.status;
     if (status === "ok") {
       return {
         ok: true,
-        globalCount: Number(res.result[1] ?? 0),
-        ipCount: Number(res.result[2] ?? 0),
+        globalCount: Number(row.global_count ?? 0),
+        ipCount: Number(row.ip_count ?? 0),
       };
     }
     if (status === "billing_paused" || status === "global_daily_cap" || status === "ip_daily_cap") {
@@ -227,63 +198,72 @@ export class UpstashRedisUsageStore implements UsageStore {
     return { ok: false, reason: "store_unavailable" };
   }
 
-  async setBillingPaused(reason: string): Promise<boolean> {
+  async setBillingPaused(reason: string, options?: SetBillingPausedOptions): Promise<boolean> {
     const safeReason = reason.slice(0, 120);
     const totalAttempts = 1 + this.pauseRetryDelaysMs.length;
+    const deadlineMs = options?.deadlineMs;
+
     for (let attempt = 0; attempt < totalAttempts; attempt++) {
-      const res = await this.runCommand(["SET", this.pauseKey(), safeReason]);
-      if (res.ok && res.result === "OK") {
+      const remainingMs =
+        deadlineMs !== undefined ? deadlineMs - this.nowMs() : this.timeoutMs;
+      if (remainingMs <= 0) {
+        break;
+      }
+
+      const attemptTimeoutMs = Math.min(this.timeoutMs, remainingMs);
+      const res = await this.runQuery(SET_BILLING_PAUSED_SQL, [safeReason], attemptTimeoutMs);
+      if (res.ok && res.rows.length >= 1 && res.rows[0]?.paused === true) {
         return true;
       }
+
       const delayMs = this.pauseRetryDelaysMs[attempt];
-      if (delayMs !== undefined && delayMs > 0) {
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      if (delayMs !== undefined) {
+        if (deadlineMs !== undefined && deadlineMs - this.nowMs() <= delayMs) {
+          break;
+        }
+        if (delayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+        }
       }
     }
     this.logError(
-      "kit-forecast: failed to persist Gemini billing pause to Upstash Redis after retries; instance remains locally paused."
+      "kit-forecast: failed to persist Gemini billing pause to Neon Postgres after retries; instance remains locally paused."
     );
     return false;
   }
 }
 
-export function isValidUpstashRestUrl(raw?: string): boolean {
+export function isValidNeonDatabaseUrl(raw?: string): boolean {
   if (!raw) return false;
   try {
     const parsed = new URL(raw.trim());
-    if (parsed.protocol === "https:") return Boolean(parsed.hostname);
-    if (parsed.protocol === "http:" && (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")) {
-      return true;
+    if (parsed.protocol !== "postgres:" && parsed.protocol !== "postgresql:") {
+      return false;
     }
-    return false;
+    const dbName = parsed.pathname.replace(/^\/+/, "");
+    return Boolean(parsed.hostname && dbName);
   } catch {
     return false;
   }
 }
 
 /**
- * Builds an UpstashRedisUsageStore from server env vars, or returns null when not configured.
+ * Builds a NeonUsageStore from KIT_FORECAST_DB_URL, or returns null when not configured.
  * Callers MUST fail closed (never call Gemini) when this returns null.
  */
 export function createUsageStoreFromEnv(
-  env: { UPSTASH_REDIS_REST_URL?: string; UPSTASH_REDIS_REST_TOKEN?: string },
-  fetchImpl?: typeof fetch
+  env: { KIT_FORECAST_DB_URL?: string }
 ): UsageStore | null {
-  const url = env.UPSTASH_REDIS_REST_URL?.trim();
-  const token = env.UPSTASH_REDIS_REST_TOKEN?.trim();
-  if (!url || !token || !isValidUpstashRestUrl(url)) {
+  const url = env.KIT_FORECAST_DB_URL?.trim();
+  if (!url || !isValidNeonDatabaseUrl(url)) {
     return null;
   }
-  return new UpstashRedisUsageStore({
-    restUrl: url,
-    restToken: token,
-    fetchImpl,
-  });
+  return new NeonUsageStore({ databaseUrl: url });
 }
 
 /**
  * Deterministic in-memory UsageStore for unit tests ONLY.
- * Never used as a production fallback when Upstash Redis is unconfigured or unavailable.
+ * Never used as a production fallback when Neon Postgres is unconfigured or unavailable.
  */
 export class InMemoryUsageStore implements UsageStore {
   private billingPaused = false;
@@ -322,12 +302,12 @@ export class InMemoryUsageStore implements UsageStore {
     this.billingPauseReason = null;
   }
 
-  getBillingPauseReason(): string | null {
-    return this.billingPauseReason;
-  }
-
   isBillingPaused(): boolean {
     return this.billingPaused;
+  }
+
+  getBillingPauseReason(): string | null {
+    return this.billingPauseReason;
   }
 
   getGlobalCount(day: string): number {
