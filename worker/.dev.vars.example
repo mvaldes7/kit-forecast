@@ -1,3 +1,0 @@
-# Local development only — never commit real keys
-GEMINI_API_KEY=replace-with-your-gemini-api-key
-ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:4173

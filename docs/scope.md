@@ -139,3 +139,8 @@ These are proposals only and need Mike's decision before any work starts:
 
 - **Accepted file formats:** The current AI import workflow accepts **PDF lab manuals (up to 4 MB)** and **structured study JSON** only. Word (.docx) and other study document formats are not yet supported (tracked as `M6-8` in `ROADMAP.md`).
 - **AI extraction privacy:** Kit Forecast does not store uploaded files or extracted content. Uploaded PDFs are sent to Google Gemini (`gemini-3.5-flash-lite`) for extraction. On Gemini's free tier, Google may use submitted content to improve its products and human reviewers may read it (`https://ai.google.dev/gemini-api/terms`). Upload only synthetic or non-confidential documents.
+
+## Hosting architecture notes (PR #3)
+
+- **Target platform:** Private single-project hosting on **Vercel Hobby** (Vite static frontend + Node.js Vercel Function at `/api/extract-study`, replacing the earlier Cloudflare Worker prototype to avoid Cloudflare Workers Free's 10 ms CPU limit on ~4 MB PDFs).
+- **Access control & honesty note:** Intended to run behind **Vercel Authentication set to All Deployments** (available on Hobby, enabled before the first deploy), with automatic Git deployments disabled via `vercel.json` (`git.deploymentEnabled: false`). Because a Vercel Function cannot programmatically verify Dashboard protection settings at runtime, the endpoint fails closed (`503`) unless `VERCEL_AUTH_PROTECTION_ENABLED=true` and exact `ALLOWED_ORIGINS` are configured, and rejects preview deployments by default.

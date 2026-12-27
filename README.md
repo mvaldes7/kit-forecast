@@ -23,32 +23,46 @@ Clinical trial sample collection, routing, and Monte Carlo logistics simulator f
 - **Loss recording & conservation:** Each tube or aliquot is recorded once at the first stage where it fails and stops there. Every planned item ends either usable or lost in exactly one stage.
 - **Percentiles:** P10, P50 (median), and P90 are computed independently from each metric's distribution across simulated runs (subgroup percentiles are never summed).
 
-## Two-stage AI lab manual import (`worker/`)
+## Two-stage AI lab manual import & Vercel Hobby hosting (`api/extract-study.ts`)
 
-Kit Forecast uses a two-stage workflow:
+Kit Forecast serves both the Vite frontend and a Node.js Vercel Function (`/api/extract-study`) from a single Vercel project, reusing the shared `parseStudy()` and `normalizeExtractionPayload()` boundaries.
 
-1. **Stage 1 — Setup & intake:** Upload a lab manual PDF (validated for `%PDF-` magic bytes and 4 MB max) and configure enrollment specs, or open the fictional `AURORA-301` study, upload a study JSON, or try the mocked fictional `HELIOS-204` lab manual demo.
-2. **Review & correct gate:** Extracted visits, tube codes, aliquots, storage conditions, stability windows, and routes are validated through the shared `parseStudy()` boundary and presented with source page citations and flagged missing/uncertain fields. Users review and edit before approving the study for simulation.
-3. **Stage 2 — Interactive simulator:** Runs the seeded Monte Carlo simulation entirely in the browser with Stage 1 enrollment specs carried over and still editable live.
+1. **Stage 1 — Setup & intake:** Upload a lab manual PDF (validated for `%PDF-` magic bytes and **4 MB max**, comfortably under Vercel Hobby's 4.5 MB request body limit) and configure enrollment specs, or open the fictional `AURORA-301` study, upload a study JSON, or try the mocked fictional `HELIOS-204` lab manual demo.
+2. **Review & Correct gate:** Extracted visits, tube codes, storage rules, stability windows, and aliquot routes open with source PDF page citations, flagged missing/uncertain fields, per-field semantic edit indicators, and live `parseStudy()` schema validation. Simulation runs only after user approval.
+3. **Stage 2 — Interactive simulator:** Full timeline, sample flow diagram, inspector, and live enrollment/loss controls (with edited-field indicator carried from review).
 
-### Cloudflare Worker endpoint (`worker/src/index.ts`)
+### Privacy & data handling
 
-- **Stateless & zero-storage:** Never stores or logs uploaded PDF bytes, filenames, or extracted content.
-- **Security controls:** Strict CORS origin allowlist (`ALLOWED_ORIGINS`), security headers (`nosniff`, `DENY`, `no-store`, `CSP: default-src 'none'`), 4 MB size cap, `%PDF-` magic-byte verification, untrusted-document prompt hardening, shared `parseStudy()` output validation, and per-IP sliding-window rate limiting (`429` + `Retry-After`).
-- **Setup required before deploying (not yet deployed):**
-  1. Deploy `worker/` with Wrangler on Cloudflare Workers free tier (only after explicit approval).
-  2. Set `GEMINI_API_KEY` via `wrangler secret put GEMINI_API_KEY` (never commit secrets).
-  3. Set `ALLOWED_ORIGINS` in `worker/wrangler.jsonc` to the hosted frontend origin(s).
-  4. Set `VITE_EXTRACT_API_URL` when building the frontend to point to the deployed Worker `/api/extract-study` URL.
+- **Zero storage or logging:** Kit Forecast does not store or log uploaded PDF bytes, filenames, or extracted study content.
+- **Google Gemini free tier:** Uploaded PDFs are sent to Google Gemini (`gemini-3.5-flash-lite`) using the server-side `GEMINI_API_KEY` (never prefixed with `VITE_`). On Gemini's free tier, Google may use submitted content to improve its products and human reviewers may read it ([Gemini API Terms](https://ai.google.dev/gemini-api/terms)). Upload only synthetic or non-confidential documents.
+
+### Fail-closed security & honest limitations
+
+- **Vercel Authentication ("All Deployments"):** Available on Vercel Hobby. **Honest limitation:** a Vercel Function cannot programmatically inspect the Vercel Dashboard's Deployment Protection settings at runtime, because Vercel Authentication runs at the edge before invoking the function. To prevent accidental unconfigured public exposure, `api/extract-study.ts` fails closed (`503`) unless `VERCEL_AUTH_PROTECTION_ENABLED=true` (or `EXTRACT_AUTH_TOKEN` for local/CLI testing) is explicitly configured alongside an exact `ALLOWED_ORIGINS` allowlist (no `*` or `*.vercel.app` wildcards).
+- **Preview deployments disabled by default:** `vercel.json` sets `"git": { "deploymentEnabled": false }` so no automatic Git deployments or PR previews run without explicit approval. Even if a preview deployment is created manually, `/api/extract-study` rejects `VERCEL_ENV=preview` with `403` unless `ALLOW_PREVIEW_EXTRACT=true` and the exact preview origin is listed in `ALLOWED_ORIGINS`.
+- **Rate limiting:** Uses Vercel's trusted client IP header (`x-vercel-forwarded-for`, falling back to `x-real-ip`; never raw `x-forwarded-for`) with an in-memory sliding window (5 requests / 15 minutes). **Serverless limitation:** Vercel Functions scale to zero when idle and can run across multiple warm Fluid Compute instances, so in-memory rate limiting is best-effort per warm instance rather than a globally consistent quota. For private single-owner use behind Vercel Authentication this guards against accidental bursts; if ever opened publicly, add Vercel Firewall rate-limiting rules or an external Redis store.
+
+### Private Vercel Hobby setup order (do NOT deploy before Step 2)
+
+1. **Create the Vercel project** (Hobby plan) linked to `mvaldes7/sample-simulator` (note `vercel.json` sets `git.deploymentEnabled: false` so pushing to Git will not auto-deploy).
+2. **Enable Deployment Protection BEFORE the first deploy:** in Vercel Project Settings → Deployment Protection → **Vercel Authentication**, switch from Standard Protection (previews only) to **All Deployments** (protects Production and Previews).
+3. **Set Production environment variables** (server-side only — never use a `VITE_` prefix for secrets):
+   - `GEMINI_API_KEY` — your Google AI Studio Gemini API key (Sensitive)
+   - `ALLOWED_ORIGINS` — your exact production origin, e.g. `https://<your-project>.vercel.app` (no trailing slash, no wildcards)
+   - `VERCEL_AUTH_PROTECTION_ENABLED` — `true` (set ONLY after Step 2 is verified)
+   - `GEMINI_MODEL` — optional, defaults to `gemini-3.5-flash-lite`
+   - Leave `ALLOW_PREVIEW_EXTRACT` unset/`false` and leave `EXTRACT_AUTH_TOKEN` unset unless non-browser CLI access is needed.
+4. **Deploy explicitly** after Mike's approval (e.g., `vercel deploy --prod`), verify an unauthenticated request is redirected to Vercel login, verify an authenticated synthetic PDF extraction (including a ~4 MB synthetic PDF) succeeds, and confirm Gemini AI Studio free-tier quotas.
 
 ## Local development
 
 ```bash
-npm install
+unset DATABASE_URL
+npm ci
 npm run dev
 ```
 
-## Checks
+### Verification commands
 
 ```bash
 unset DATABASE_URL
@@ -56,18 +70,5 @@ npm run lint
 npm run typecheck
 npm test
 npm run build
+npm audit --omit=dev
 ```
-
-## Repository docs
-
-- `docs/scope.md` — product scope, goals, non-goals, and open questions
-- `ROADMAP.md` — milestone tracker aligned with Plane IDs
-- `AGENTS.md` — architecture and contributor rules
-
-
-### AI Extraction Privacy & Pre-Deployment Security
-
-- **Privacy:** Kit Forecast does not store uploaded files or extracted content. Uploaded PDFs (max **4 MB**) are sent to Google Gemini (`gemini-3.5-flash-lite`) for extraction. On Gemini's free tier, Google may use submitted content to improve its products and human reviewers may read it ([Gemini API Terms](https://ai.google.dev/gemini-api/terms)). Upload only synthetic or non-confidential documents. Cloudflare Workers Traces capture HTTP request/response metadata only (never request/response bodies).
-- **Fail-closed cryptographic authentication (no bypass flag):** `POST /api/extract-study` rejects missing/disallowed `Origin` headers (`403`) and always requires authentication (`503` if unconfigured, `401` if missing/invalid). When `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD` are set, the Worker cryptographically verifies the Cloudflare Access JWT (`Cf-Access-Jwt-Assertion` header or `CF_Authorization` cookie) against `https://<team-domain>/cdn-cgi/access/certs` using Web Crypto (`RS256` signature, `iss`, `aud`, `exp`, and `nbf`). `workers_dev` and `preview_urls` are disabled in `worker/wrangler.jsonc`.
-- **Same-origin browser auth flow (no frontend secrets):** Deploy the frontend and mount the Worker at `/api/*` on the same custom domain behind one Cloudflare Access application. The frontend calls `POST /api/extract-study` with `credentials: "same-origin"` and `redirect: "manual"` so the browser sends `CF_Authorization` automatically without embedding any secret in the frontend bundle.
-- **Before deploying live:** Create the Cloudflare Access application covering your custom domain (including `/api/*`), set `ALLOWED_ORIGINS`, `CF_ACCESS_TEAM_DOMAIN`, and `CF_ACCESS_AUD` in `wrangler.jsonc`/Cloudflare, set `GEMINI_API_KEY` via `wrangler secret put`, bind a Cloudflare `RATE_LIMITER` namespace, verify Gemini AI Studio quotas, and add Turnstile + a global daily cap if ever opened publicly.

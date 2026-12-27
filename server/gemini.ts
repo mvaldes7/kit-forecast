@@ -46,16 +46,16 @@ export const EXTRACTION_SYSTEM_PROMPT = [
   "- Cite exact 1-based integer PDF page numbers and short verbatim excerpts (<=240 chars) for extracted visits, tube types, and routing rules.",
 ].join("\n");
 
-/**
- * Native fast base64 encoding: uses V8's built-in Uint8Array.prototype.toBase64() in workerd
- * (~4 ms for 4 MB) with Node Buffer fallback (~8 ms for 4 MB) for Vitest/Node.
- */
 type GlobalWithBuffer = typeof globalThis & {
   Buffer?: {
     from(buf: ArrayBufferLike, byteOffset?: number, length?: number): { toString(enc: "base64"): string };
   };
 };
 
+/**
+ * Fast base64 encoding for Node.js Vercel Functions: uses native Uint8Array.prototype.toBase64()
+ * when available, otherwise Node.js Buffer.from(...).toString("base64").
+ */
 export function encodeBytesToBase64(bytes: Uint8Array): string {
   const maybeNative = bytes as Uint8Array & { toBase64?: () => string };
   if (typeof maybeNative.toBase64 === "function") {
