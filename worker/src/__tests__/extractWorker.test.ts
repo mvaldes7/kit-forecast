@@ -1,12 +1,110 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import fictionalStudy from "../../../src/study/fictionalStudy.json";
 import { buildMockLabManualExtraction } from "../../../src/study/fictionalExtractionDemo";
 import { MAX_PDF_UPLOAD_BYTES, normalizeExtractionPayload } from "../../../src/study/extraction";
+import { clearJwksCacheForTests } from "../cfAccess";
 import { EXTRACTION_SYSTEM_PROMPT } from "../gemini";
 import { handleRequest, type WorkerEnv } from "../index";
 import { InMemoryRateLimiter } from "../rateLimit";
 
 const TEST_TOKEN = "test-extract-token-12345";
+const TEAM_DOMAIN = "kitforecast-test.cloudflareaccess.com";
+const TEST_AUD = "a1b2c3d4e5f6-test-aud-tag";
+const TEST_KID = "test-key-1";
+
+function toBase64Url(bytes: Uint8Array): string {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function encodeJsonBase64Url(obj: unknown): string {
+  return toBase64Url(new TextEncoder().encode(JSON.stringify(obj)));
+}
+
+let validKeyPair: CryptoKeyPair;
+let attackerKeyPair: CryptoKeyPair;
+let validPublicJwk: JsonWebKey;
+
+beforeAll(async () => {
+  validKeyPair = await crypto.subtle.generateKey(
+    {
+      name: "RSASSA-PKCS1-v1_5",
+      modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: "SHA-256",
+    },
+    true,
+    ["sign", "verify"]
+  );
+  attackerKeyPair = await crypto.subtle.generateKey(
+    {
+      name: "RSASSA-PKCS1-v1_5",
+      modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: "SHA-256",
+    },
+    true,
+    ["sign", "verify"]
+  );
+  validPublicJwk = await crypto.subtle.exportKey("jwk", validKeyPair.publicKey);
+});
+
+beforeEach(() => {
+  clearJwksCacheForTests();
+});
+
+async function signJwt(
+  header: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  privateKey: CryptoKey
+): Promise<string> {
+  const headerB64 = encodeJsonBase64Url(header);
+  const payloadB64 = encodeJsonBase64Url(payload);
+  const signingInput = new TextEncoder().encode(`${headerB64}.${payloadB64}`);
+  const sigBuf = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", privateKey, signingInput);
+  return `${headerB64}.${payloadB64}.${toBase64Url(new Uint8Array(sigBuf))}`;
+}
+
+function makeJwksAndGeminiFetch(geminiResponder?: typeof fetch): typeof fetch {
+  return async (input, init) => {
+    const url = String(input);
+    if (url === `https://${TEAM_DOMAIN}/cdn-cgi/access/certs`) {
+      return new Response(
+        JSON.stringify({
+          keys: [{ ...validPublicJwk, kid: TEST_KID, alg: "RS256", use: "sig" }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    if (geminiResponder) {
+      return geminiResponder(input, init);
+    }
+    return new Response(
+      JSON.stringify({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    study: fictionalStudy,
+                    citations: [{ path: "visits[0]", page: 1, excerpt: "Screening on Day -14." }],
+                    uncertainFields: [],
+                    warnings: [],
+                  }),
+                },
+              ],
+            },
+          },
+        ],
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  };
+}
 
 function makePdfRequest(
   bytes: Uint8Array,
@@ -18,6 +116,7 @@ function makePdfRequest(
     path?: string;
     token?: string | null;
     cfAccessJwt?: string;
+    cfAuthCookie?: string;
     xff?: string;
   } = {}
 ): Request {
@@ -31,11 +130,14 @@ function makePdfRequest(
   }
   if (options.ip) headers["cf-connecting-ip"] = options.ip;
   if (options.xff) headers["x-forwarded-for"] = options.xff;
-  if (options.token !== null) {
-    headers["x-extract-token"] = options.token ?? TEST_TOKEN;
+  if (options.token !== null && options.token !== undefined) {
+    headers["x-extract-token"] = options.token;
   }
   if (options.cfAccessJwt) {
     headers["cf-access-jwt-assertion"] = options.cfAccessJwt;
+  }
+  if (options.cfAuthCookie) {
+    headers["cookie"] = `CF_Authorization=${options.cfAuthCookie}`;
   }
 
   return new Request(`https://extractor.example.test${options.path ?? "/api/extract-study"}`, {
@@ -45,12 +147,19 @@ function makePdfRequest(
   });
 }
 
-const VALID_ENV: WorkerEnv = {
+const TOKEN_ENV: WorkerEnv = {
   GEMINI_API_KEY: "test-mock-key-not-a-real-secret",
   GEMINI_MODEL: "gemini-3.5-flash-lite",
   ALLOWED_ORIGINS: "http://localhost:5173",
-  AUTH_MODE: "access_or_token",
   EXTRACT_AUTH_TOKEN: TEST_TOKEN,
+};
+
+const ACCESS_ENV: WorkerEnv = {
+  GEMINI_API_KEY: "test-mock-key-not-a-real-secret",
+  GEMINI_MODEL: "gemini-3.5-flash-lite",
+  ALLOWED_ORIGINS: "http://localhost:5173",
+  CF_ACCESS_TEAM_DOMAIN: TEAM_DOMAIN,
+  CF_ACCESS_AUD: TEST_AUD,
 };
 
 const FICTIONAL_PDF_BYTES = new TextEncoder().encode(
@@ -97,6 +206,193 @@ describe("Gemini extraction prompt schema completeness", () => {
   });
 });
 
+describe("Cloudflare Access JWT cryptographic verification", () => {
+  const fixedNowMs = 1_800_000_000_000;
+  const fixedNowSec = Math.floor(fixedNowMs / 1000);
+
+  it("accepts a cryptographically valid RS256 Cloudflare Access JWT (header and cookie)", async () => {
+    const validJwt = await signJwt(
+      { alg: "RS256", kid: TEST_KID, typ: "JWT" },
+      {
+        iss: `https://${TEAM_DOMAIN}`,
+        aud: [TEST_AUD],
+        sub: "user-123",
+        iat: fixedNowSec - 60,
+        nbf: fixedNowSec - 60,
+        exp: fixedNowSec + 600,
+      },
+      validKeyPair.privateKey
+    );
+
+    const resHeader = await handleRequest(
+      makePdfRequest(FICTIONAL_PDF_BYTES, { cfAccessJwt: validJwt }),
+      ACCESS_ENV,
+      {
+        fetchImpl: makeJwksAndGeminiFetch(),
+        rateLimiter: new InMemoryRateLimiter({ maxRequests: 10, windowMs: 60_000 }),
+        now: () => fixedNowMs,
+      }
+    );
+    expect(resHeader.status).toBe(200);
+
+    const resCookie = await handleRequest(
+      makePdfRequest(FICTIONAL_PDF_BYTES, { cfAuthCookie: validJwt }),
+      ACCESS_ENV,
+      {
+        fetchImpl: makeJwksAndGeminiFetch(),
+        rateLimiter: new InMemoryRateLimiter({ maxRequests: 10, windowMs: 60_000 }),
+        now: () => fixedNowMs,
+      }
+    );
+    expect(resCookie.status).toBe(200);
+  });
+
+  it("rejects forged, tampered, and disallowed-algorithm Access JWTs with 401", async () => {
+    const forgedJwt = await signJwt(
+      { alg: "RS256", kid: TEST_KID, typ: "JWT" },
+      {
+        iss: `https://${TEAM_DOMAIN}`,
+        aud: [TEST_AUD],
+        exp: fixedNowSec + 600,
+      },
+      attackerKeyPair.privateKey
+    );
+
+    const rForged = await handleRequest(
+      makePdfRequest(FICTIONAL_PDF_BYTES, { cfAccessJwt: forgedJwt }),
+      ACCESS_ENV,
+      { fetchImpl: makeJwksAndGeminiFetch(), now: () => fixedNowMs }
+    );
+    expect(rForged.status).toBe(401);
+
+    // Non-empty bogus string (previously accepted before cryptographic check)
+    const rBogus = await handleRequest(
+      makePdfRequest(FICTIONAL_PDF_BYTES, { cfAccessJwt: "eyJhbGciOiJSUzI1NiJ9.mock.sig" }),
+      ACCESS_ENV,
+      { fetchImpl: makeJwksAndGeminiFetch(), now: () => fixedNowMs }
+    );
+    expect(rBogus.status).toBe(401);
+
+    // alg: none attack
+    const algNone = `${encodeJsonBase64Url({ alg: "none", kid: TEST_KID })}.${encodeJsonBase64Url({
+      iss: `https://${TEAM_DOMAIN}`,
+      aud: [TEST_AUD],
+      exp: fixedNowSec + 600,
+    })}.sig`;
+    const rNone = await handleRequest(
+      makePdfRequest(FICTIONAL_PDF_BYTES, { cfAccessJwt: algNone }),
+      ACCESS_ENV,
+      { fetchImpl: makeJwksAndGeminiFetch(), now: () => fixedNowMs }
+    );
+    expect(rNone.status).toBe(401);
+  });
+
+  it("rejects expired, not-yet-valid (nbf), wrong-issuer, and wrong-audience JWTs with 401", async () => {
+    const expiredJwt = await signJwt(
+      { alg: "RS256", kid: TEST_KID },
+      {
+        iss: `https://${TEAM_DOMAIN}`,
+        aud: [TEST_AUD],
+        exp: fixedNowSec - 10,
+      },
+      validKeyPair.privateKey
+    );
+    expect(
+      (
+        await handleRequest(makePdfRequest(FICTIONAL_PDF_BYTES, { cfAccessJwt: expiredJwt }), ACCESS_ENV, {
+          fetchImpl: makeJwksAndGeminiFetch(),
+          now: () => fixedNowMs,
+        })
+      ).status
+    ).toBe(401);
+
+    const futureNbfJwt = await signJwt(
+      { alg: "RS256", kid: TEST_KID },
+      {
+        iss: `https://${TEAM_DOMAIN}`,
+        aud: [TEST_AUD],
+        nbf: fixedNowSec + 120,
+        exp: fixedNowSec + 600,
+      },
+      validKeyPair.privateKey
+    );
+    expect(
+      (
+        await handleRequest(makePdfRequest(FICTIONAL_PDF_BYTES, { cfAccessJwt: futureNbfJwt }), ACCESS_ENV, {
+          fetchImpl: makeJwksAndGeminiFetch(),
+          now: () => fixedNowMs,
+        })
+      ).status
+    ).toBe(401);
+
+    const wrongIssJwt = await signJwt(
+      { alg: "RS256", kid: TEST_KID },
+      {
+        iss: "https://otherteam.cloudflareaccess.com",
+        aud: [TEST_AUD],
+        exp: fixedNowSec + 600,
+      },
+      validKeyPair.privateKey
+    );
+    expect(
+      (
+        await handleRequest(makePdfRequest(FICTIONAL_PDF_BYTES, { cfAccessJwt: wrongIssJwt }), ACCESS_ENV, {
+          fetchImpl: makeJwksAndGeminiFetch(),
+          now: () => fixedNowMs,
+        })
+      ).status
+    ).toBe(401);
+
+    const wrongAudJwt = await signJwt(
+      { alg: "RS256", kid: TEST_KID },
+      {
+        iss: `https://${TEAM_DOMAIN}`,
+        aud: ["different-app-aud"],
+        exp: fixedNowSec + 600,
+      },
+      validKeyPair.privateKey
+    );
+    expect(
+      (
+        await handleRequest(makePdfRequest(FICTIONAL_PDF_BYTES, { cfAccessJwt: wrongAudJwt }), ACCESS_ENV, {
+          fetchImpl: makeJwksAndGeminiFetch(),
+          now: () => fixedNowMs,
+        })
+      ).status
+    ).toBe(401);
+  });
+
+  it("fails closed with 503 when auth config is missing, partial, or invalid (no AUTH_MODE=none bypass)", async () => {
+    const req = makePdfRequest(FICTIONAL_PDF_BYTES);
+
+    // No Access config and no token -> 503
+    const rEmpty = await handleRequest(req, {
+      GEMINI_API_KEY: "test",
+      ALLOWED_ORIGINS: "http://localhost:5173",
+      // Even if someone passes an unknown AUTH_MODE: "none", it cannot disable auth
+      ...({ AUTH_MODE: "none" } as Record<string, string>),
+    });
+    expect(rEmpty.status).toBe(503);
+
+    // Partial Access config (missing AUD) -> 503
+    const rPartial = await handleRequest(req, {
+      GEMINI_API_KEY: "test",
+      ALLOWED_ORIGINS: "http://localhost:5173",
+      CF_ACCESS_TEAM_DOMAIN: TEAM_DOMAIN,
+    });
+    expect(rPartial.status).toBe(503);
+
+    // Invalid team domain -> 503
+    const rBadDomain = await handleRequest(req, {
+      GEMINI_API_KEY: "test",
+      ALLOWED_ORIGINS: "http://localhost:5173",
+      CF_ACCESS_TEAM_DOMAIN: "http://evil.local/path",
+      CF_ACCESS_AUD: TEST_AUD,
+    });
+    expect(rBadDomain.status).toBe(503);
+  });
+});
+
 describe("Cloudflare Worker /api/extract-study (mocked Gemini)", () => {
   it("extracts and validates a fictional PDF with citations and uncertain fields", async () => {
     const mockFetch: typeof fetch = async (input, init) => {
@@ -108,9 +404,7 @@ describe("Cloudflare Worker /api/extract-study (mocked Gemini)", () => {
 
       const modelJson = {
         study: fictionalStudy,
-        citations: [
-          { path: "visits[0]", page: 3, excerpt: "Screening occurs on Day -14." },
-        ],
+        citations: [{ path: "visits[0]", page: 3, excerpt: "Screening occurs on Day -14." }],
         uncertainFields: [
           {
             path: "visits[0].dayOffset",
@@ -133,8 +427,9 @@ describe("Cloudflare Worker /api/extract-study (mocked Gemini)", () => {
     const req = makePdfRequest(FICTIONAL_PDF_BYTES, {
       origin: "http://localhost:5173",
       ip: "203.0.113.10",
+      token: TEST_TOKEN,
     });
-    const res = await handleRequest(req, VALID_ENV, {
+    const res = await handleRequest(req, TOKEN_ENV, {
       fetchImpl: mockFetch,
       rateLimiter: new InMemoryRateLimiter({ maxRequests: 5, windowMs: 60_000 }),
     });
@@ -160,60 +455,14 @@ describe("Cloudflare Worker /api/extract-study (mocked Gemini)", () => {
   });
 
   it("rejects missing Origin or empty ALLOWED_ORIGINS fail-closed with 403", async () => {
-    const reqNoOrigin = makePdfRequest(FICTIONAL_PDF_BYTES, { origin: null });
-    const res1 = await handleRequest(reqNoOrigin, VALID_ENV);
-    expect(res1.status).toBe(403);
+    const reqNoOrigin = makePdfRequest(FICTIONAL_PDF_BYTES, { origin: null, token: TEST_TOKEN });
+    expect((await handleRequest(reqNoOrigin, TOKEN_ENV)).status).toBe(403);
 
-    const reqValidOrigin = makePdfRequest(FICTIONAL_PDF_BYTES, { origin: "http://localhost:5173" });
-    const res2 = await handleRequest(reqValidOrigin, { ...VALID_ENV, ALLOWED_ORIGINS: "" });
-    expect(res2.status).toBe(403);
-  });
-
-  it("enforces fail-closed auth (401 on missing/wrong token, 200 on CF Access JWT)", async () => {
-    const reqNoToken = makePdfRequest(FICTIONAL_PDF_BYTES, { token: null });
-    const res401 = await handleRequest(reqNoToken, VALID_ENV);
-    expect(res401.status).toBe(401);
-
-    const reqBadToken = makePdfRequest(FICTIONAL_PDF_BYTES, { token: "wrong-token" });
-    const resBad = await handleRequest(reqBadToken, VALID_ENV);
-    expect(resBad.status).toBe(401);
-
-    const mockFetch: typeof fetch = async () =>
-      new Response(
-        JSON.stringify({
-          candidates: [
-            {
-              content: {
-                parts: [
-                  {
-                    text: JSON.stringify({
-                      study: fictionalStudy,
-                      citations: [{ path: "visits[0]", page: 1, excerpt: "Screening." }],
-                      uncertainFields: [],
-                      warnings: [],
-                    }),
-                  },
-                ],
-              },
-            },
-          ],
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } }
-      );
-
-    const reqAccess = makePdfRequest(FICTIONAL_PDF_BYTES, {
-      token: null,
-      cfAccessJwt: "eyJhbGciOiJSUzI1NiJ9.mock.sig",
+    const reqValidOrigin = makePdfRequest(FICTIONAL_PDF_BYTES, {
+      origin: "http://localhost:5173",
+      token: TEST_TOKEN,
     });
-    const resAccess = await handleRequest(
-      reqAccess,
-      { ...VALID_ENV, REQUIRE_CF_ACCESS: "true" },
-      {
-        fetchImpl: mockFetch,
-        rateLimiter: new InMemoryRateLimiter({ maxRequests: 5, windowMs: 60_000 }),
-      }
-    );
-    expect(resAccess.status).toBe(200);
+    expect((await handleRequest(reqValidOrigin, { ...TOKEN_ENV, ALLOWED_ORIGINS: "" })).status).toBe(403);
   });
 
   it("rejects oversized streamed request body with 413 even when Content-Length is omitted", async () => {
@@ -243,7 +492,7 @@ describe("Cloudflare Worker /api/extract-study (mocked Gemini)", () => {
       duplex: "half",
     });
 
-    const res = await handleRequest(req, VALID_ENV, {
+    const res = await handleRequest(req, TOKEN_ENV, {
       rateLimiter: new InMemoryRateLimiter({ maxRequests: 5, windowMs: 60_000 }),
     });
     expect(res.status).toBe(413);
@@ -255,8 +504,8 @@ describe("Cloudflare Worker /api/extract-study (mocked Gemini)", () => {
         status: 429,
       });
 
-    const req = makePdfRequest(FICTIONAL_PDF_BYTES, { ip: "203.0.113.55" });
-    const res = await handleRequest(req, VALID_ENV, {
+    const req = makePdfRequest(FICTIONAL_PDF_BYTES, { ip: "203.0.113.55", token: TEST_TOKEN });
+    const res = await handleRequest(req, TOKEN_ENV, {
       fetchImpl: mockFetch,
       rateLimiter: new InMemoryRateLimiter({ maxRequests: 5, windowMs: 60_000 }),
     });
@@ -294,8 +543,8 @@ describe("Cloudflare Worker /api/extract-study (mocked Gemini)", () => {
         { status: 200, headers: { "Content-Type": "application/json" } }
       );
 
-    const req = makePdfRequest(TWO_PAGE_PDF_BYTES, { ip: "203.0.113.77" });
-    const res = await handleRequest(req, VALID_ENV, {
+    const req = makePdfRequest(TWO_PAGE_PDF_BYTES, { ip: "203.0.113.77", token: TEST_TOKEN });
+    const res = await handleRequest(req, TOKEN_ENV, {
       fetchImpl: mockFetch,
       rateLimiter: new InMemoryRateLimiter({ maxRequests: 5, windowMs: 60_000 }),
     });
@@ -318,7 +567,6 @@ describe("Cloudflare Worker /api/extract-study (mocked Gemini)", () => {
     expect(data.warnings.length).toBeGreaterThanOrEqual(2);
     expect(data.uncertainFields.some((f) => f.path === "citations.page")).toBe(true);
 
-    // Also verify empty citations[] is flagged
     const emptyNorm = normalizeExtractionPayload(
       { study: fictionalStudy, citations: [], uncertainFields: [], warnings: [] },
       "empty.pdf",
@@ -334,19 +582,18 @@ describe("Cloudflare Worker /api/extract-study (mocked Gemini)", () => {
     const req1 = makePdfRequest(FICTIONAL_PDF_BYTES, {
       ip: "203.0.113.88",
       xff: "198.51.100.1",
+      token: TEST_TOKEN,
     });
     const req2 = makePdfRequest(FICTIONAL_PDF_BYTES, {
       ip: "203.0.113.88",
       xff: "198.51.100.2",
+      token: TEST_TOKEN,
     });
-    const r1 = await handleRequest(req1, { ...VALID_ENV, GEMINI_API_KEY: "" }, { rateLimiter: limiter });
-    expect(r1.status).toBe(503);
-    const r2 = await handleRequest(req2, { ...VALID_ENV, GEMINI_API_KEY: "" }, { rateLimiter: limiter });
-    expect(r2.status).toBe(429);
+    expect((await handleRequest(req1, { ...TOKEN_ENV, GEMINI_API_KEY: "" }, { rateLimiter: limiter })).status).toBe(503);
+    expect((await handleRequest(req2, { ...TOKEN_ENV, GEMINI_API_KEY: "" }, { rateLimiter: limiter })).status).toBe(429);
 
-    // Cloudflare Rate Limiting binding denies request cleanly
     const r3 = await handleRequest(req1, {
-      ...VALID_ENV,
+      ...TOKEN_ENV,
       RATE_LIMITER: { limit: async () => ({ success: false }) },
     });
     expect(r3.status).toBe(429);
@@ -354,23 +601,28 @@ describe("Cloudflare Worker /api/extract-study (mocked Gemini)", () => {
 
   it("rejects non-PDF files, oversized PDFs (>4 MB), and unknown routes", async () => {
     const fakePdf = new TextEncoder().encode("<html>not a pdf</html>");
-    const r415 = await handleRequest(makePdfRequest(fakePdf), VALID_ENV, {
-      rateLimiter: new InMemoryRateLimiter({ maxRequests: 10, windowMs: 60_000 }),
-    });
-    expect(r415.status).toBe(415);
+    expect(
+      (
+        await handleRequest(makePdfRequest(fakePdf, { token: TEST_TOKEN }), TOKEN_ENV, {
+          rateLimiter: new InMemoryRateLimiter({ maxRequests: 10, windowMs: 60_000 }),
+        })
+      ).status
+    ).toBe(415);
 
     const tooBig = new Uint8Array(MAX_PDF_UPLOAD_BYTES + 10);
     tooBig.set([0x25, 0x50, 0x44, 0x46, 0x2d]);
-    const r413 = await handleRequest(makePdfRequest(tooBig), VALID_ENV, {
-      rateLimiter: new InMemoryRateLimiter({ maxRequests: 10, windowMs: 60_000 }),
-    });
-    expect(r413.status).toBe(413);
+    expect(
+      (
+        await handleRequest(makePdfRequest(tooBig, { token: TEST_TOKEN }), TOKEN_ENV, {
+          rateLimiter: new InMemoryRateLimiter({ maxRequests: 10, windowMs: 60_000 }),
+        })
+      ).status
+    ).toBe(413);
 
-    const r404 = await handleRequest(
-      makePdfRequest(FICTIONAL_PDF_BYTES, { path: "/api/other" }),
-      VALID_ENV
-    );
-    expect(r404.status).toBe(404);
+    expect(
+      (await handleRequest(makePdfRequest(FICTIONAL_PDF_BYTES, { path: "/api/other", token: TEST_TOKEN }), TOKEN_ENV))
+        .status
+    ).toBe(404);
   });
 
   it("builds a valid fictional mocked extraction demo", () => {

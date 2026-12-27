@@ -217,13 +217,24 @@ export function SetupScreen({
       const form = new FormData();
       form.append("file", selectedPdf, selectedPdf.name);
 
+      // Same-origin deployment behind Cloudflare Access sends CF_Authorization automatically
+      // without embedding any secret in the frontend bundle.
       const response = await fetch(EXTRACT_API_URL, {
         method: "POST",
         body: form,
+        credentials: "same-origin",
+        redirect: "manual",
         signal: controller.signal,
       });
 
       if (requestGenRef.current !== myGen) return;
+
+      if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
+        setPdfError(
+          "Your Cloudflare Access session may have expired. Reload the page to sign in again, then retry."
+        );
+        return;
+      }
 
       const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
       if (!contentType.includes("application/json")) {
@@ -251,7 +262,7 @@ export function SetupScreen({
       if (!response.ok) {
         if (response.status === 401 || response.status === 403) {
           setPdfError(
-            "This extraction endpoint requires authorization before processing PDFs. Try the fictional demo or upload a study JSON file."
+            "Authentication required. If this site is protected by Cloudflare Access, reload the page to sign in, or use the fictional demo / JSON upload."
           );
           return;
         }

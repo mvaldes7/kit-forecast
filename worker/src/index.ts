@@ -4,6 +4,11 @@ import {
   MAX_PDF_UPLOAD_BYTES,
   normalizeExtractionPayload,
 } from "../../src/study/extraction";
+import {
+  extractAccessTokenFromRequest,
+  normalizeTeamDomain,
+  verifyCloudflareAccessJwt,
+} from "./cfAccess";
 import { callGeminiPdfExtraction, GeminiUpstreamError } from "./gemini";
 import { InMemoryRateLimiter } from "./rateLimit";
 
@@ -15,9 +20,11 @@ export interface WorkerEnv {
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
   ALLOWED_ORIGINS?: string;
-  /** "access_or_token" (default, fail-closed) or "none" (local dev only) */
-  AUTH_MODE?: string;
-  REQUIRE_CF_ACCESS?: string;
+  /** Cloudflare Access team domain (e.g. "myteam.cloudflareaccess.com") */
+  CF_ACCESS_TEAM_DOMAIN?: string;
+  /** Cloudflare Access application Audience (AUD) tag */
+  CF_ACCESS_AUD?: string;
+  /** Optional shared secret for non-browser API callers (never embed in frontend bundle) */
   EXTRACT_AUTH_TOKEN?: string;
   RATE_LIMITER?: CloudflareRateLimiterBinding;
 }
@@ -144,19 +151,42 @@ async function readBodyWithinLimit(
   return { ok: true, bytes: out };
 }
 
-function checkAuth(
+/**
+ * Always fail-closed authentication. No bypass flag exists.
+ * Supports:
+ * 1) Cryptographically verified Cloudflare Access JWT (Cf-Access-Jwt-Assertion header or CF_Authorization cookie)
+ *    using CF_ACCESS_TEAM_DOMAIN + CF_ACCESS_AUD.
+ * 2) Optional EXTRACT_AUTH_TOKEN shared secret (constant-time match) for non-browser API callers.
+ */
+async function checkAuth(
   request: Request,
-  env: WorkerEnv
-): { ok: true } | { ok: false; status: number; message: string } {
-  const mode = (env.AUTH_MODE ?? "access_or_token").trim().toLowerCase();
-  if (mode === "none") {
-    return { ok: true };
+  env: WorkerEnv,
+  deps: HandlerDeps
+): Promise<{ ok: true } | { ok: false; status: number; message: string }> {
+  const rawDomain = env.CF_ACCESS_TEAM_DOMAIN?.trim() ?? "";
+  const rawAud = env.CF_ACCESS_AUD?.trim() ?? "";
+  const hasPartialAccessConfig = Boolean(rawDomain) !== Boolean(rawAud);
+  if (hasPartialAccessConfig) {
+    return {
+      ok: false,
+      status: 503,
+      message: "Cloudflare Access authentication is partially configured.",
+    };
   }
 
-  const requireAccess = env.REQUIRE_CF_ACCESS === "true";
+  const normalizedDomain = rawDomain ? normalizeTeamDomain(rawDomain) : null;
+  if (rawDomain && !normalizedDomain) {
+    return {
+      ok: false,
+      status: 503,
+      message: "Cloudflare Access team domain configuration is invalid.",
+    };
+  }
+
+  const hasAccessConfig = Boolean(normalizedDomain && rawAud);
   const hasTokenConfig = Boolean(env.EXTRACT_AUTH_TOKEN && env.EXTRACT_AUTH_TOKEN.trim().length > 0);
 
-  if (!requireAccess && !hasTokenConfig) {
+  if (!hasAccessConfig && !hasTokenConfig) {
     return {
       ok: false,
       status: 503,
@@ -164,10 +194,19 @@ function checkAuth(
     };
   }
 
-  if (requireAccess) {
-    const accessJwt = request.headers.get("cf-access-jwt-assertion")?.trim();
-    if (accessJwt && accessJwt.length > 0) {
-      return { ok: true };
+  if (hasAccessConfig && normalizedDomain) {
+    const jwt = extractAccessTokenFromRequest(request);
+    if (jwt) {
+      const verified = await verifyCloudflareAccessJwt({
+        token: jwt,
+        teamDomain: normalizedDomain,
+        expectedAud: rawAud,
+        fetchImpl: deps.fetchImpl,
+        nowMs: deps.now ? deps.now() : Date.now(),
+      });
+      if (verified.ok) {
+        return { ok: true };
+      }
     }
   }
 
@@ -233,8 +272,8 @@ export async function handleRequest(
     return jsonResponse(403, { error: "Origin not allowed." }, {});
   }
 
-  // Fail-closed authentication check
-  const auth = checkAuth(request, env);
+  // Fail-closed cryptographic authentication check
+  const auth = await checkAuth(request, env, deps);
   if (!auth.ok) {
     return jsonResponse(auth.status, { error: auth.message }, corsHeaders);
   }
