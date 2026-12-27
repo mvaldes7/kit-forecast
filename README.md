@@ -42,17 +42,17 @@ Kit Forecast serves both the Vite frontend and a Node.js Vercel Function (`/api/
 - **Preview deployments disabled by default:** `vercel.json` sets `"git": { "deploymentEnabled": false }` so no automatic Git deployments or PR previews run without explicit approval. Even if a preview deployment is created manually, `/api/extract-study` rejects `VERCEL_ENV=preview` with `403` unless `ALLOW_PREVIEW_EXTRACT=true` and the exact preview origin is listed in `ALLOWED_ORIGINS`.
 - **Rate limiting:** Uses Vercel's trusted client IP header (`x-vercel-forwarded-for`, falling back to `x-real-ip`; never raw `x-forwarded-for`) with an in-memory sliding window (5 requests / 15 minutes). **Serverless limitation:** Vercel Functions scale to zero when idle and can run across multiple warm Fluid Compute instances, so in-memory rate limiting is best-effort per warm instance rather than a globally consistent quota. For private single-owner use behind Vercel Authentication this guards against accidental bursts; if ever opened publicly, add Vercel Firewall rate-limiting rules or an external Redis store.
 
-### Private Vercel Hobby setup order (do NOT deploy before Step 2)
+### Private Vercel Hobby setup order & current status (Dec 27, 2026)
 
-1. **Create the Vercel project** (Hobby plan) linked to `mvaldes7/sample-simulator` (note `vercel.json` sets `git.deploymentEnabled: false` so pushing to Git will not auto-deploy).
-2. **Enable Deployment Protection BEFORE the first deploy:** in Vercel Project Settings → Deployment Protection → **Vercel Authentication**, switch from Standard Protection (previews only) to **All Deployments** (protects Production and Previews).
-3. **Set Production environment variables** (server-side only — never use a `VITE_` prefix for secrets):
-   - `GEMINI_API_KEY` — your Google AI Studio Gemini API key (Sensitive)
-   - `ALLOWED_ORIGINS` — your exact production origin, e.g. `https://<your-project>.vercel.app` (no trailing slash, no wildcards)
-   - `VERCEL_AUTH_PROTECTION_ENABLED` — `true` (set ONLY after Step 2 is verified)
-   - `GEMINI_MODEL` — optional, defaults to `gemini-3.5-flash-lite`
+1. **Create the empty Vercel project (Done):** Project `kit-forecast` (`prj_a4c77kuOecsVQ992bsXyei73M7Ol`) in team `michaelvaldes07-8585` (https://vercel.com/michaelvaldes07-8585/kit-forecast), assigned domain `https://kit-forecast.vercel.app`. The project is **not connected to GitHub** and uses **manual deployments only** (in addition, `vercel.json` sets `git.deploymentEnabled: false`).
+2. **Enable Deployment Protection BEFORE the first deploy (Done):** Vercel Authentication is enabled for **All Deployments** (protecting Production and Previews).
+3. **Set Production environment variables (In progress — server-side only, never use a `VITE_` prefix for secrets):**
+   - `ALLOWED_ORIGINS` — **Set** to `https://kit-forecast.vercel.app` for **Production only** (no trailing slash, no wildcards).
+   - `GEMINI_API_KEY` — **Not yet set** (Google AI Studio Gemini API key, Sensitive, Production only).
+   - `VERCEL_AUTH_PROTECTION_ENABLED` — **Not yet set** (set to `true` for Production only after confirming Step 2).
+   - `GEMINI_MODEL` — optional, defaults to `gemini-3.5-flash-lite`.
    - Leave `ALLOW_PREVIEW_EXTRACT` unset/`false` and leave `EXTRACT_AUTH_TOKEN` unset unless non-browser CLI access is needed.
-4. **Deploy explicitly** after Mike's approval (e.g., `vercel deploy --prod`), verify signed-out visitors are blocked on **every deployment URL** (production domain, custom domains, and unique deployment URLs), test an authenticated synthetic PDF near 4 MB, and confirm Gemini AI Studio free-tier quotas. If Vercel Authentication is ever turned off later, remove `VERCEL_AUTH_PROTECTION_ENABLED` and redeploy first.
+4. **Deploy explicitly (Pending Mike's approval — nothing is deployed yet):** Deploy manually (e.g., `vercel deploy --prod`), verify signed-out visitors are blocked on **every deployment URL** (production domain, custom domains, and unique deployment URLs), test an authenticated synthetic PDF near 4 MB, and confirm Gemini AI Studio free-tier quotas. If Vercel Authentication is ever turned off later, remove `VERCEL_AUTH_PROTECTION_ENABLED` and redeploy first.
 
 ## Local development
 
@@ -70,5 +70,6 @@ npm run lint
 npm run typecheck
 npm test
 npm run build
+npm run verify:api
 npm audit --omit=dev
 ```

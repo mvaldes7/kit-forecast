@@ -8,7 +8,7 @@ Product name: **Kit Forecast** (chosen by Mike Dec 27, 2026; repository name rem
 
 Kit Forecast is a sample forecasting and simulation tool for clinical trial logistics. A study team loads a study's sample plan (visits, tube codes, storage rules and routing), enters its enrollment plan, and sees how many samples will be collected, when, of which tube codes, and where they are headed. It then runs a seeded Monte Carlo simulation that follows samples from collection at the site through processing, storage, shipping and receipt at every planned destination, and shows how many usable samples each destination is likely to receive, as a median and a range.
 
-The first version shipped with a fictional study in structured JSON (`AURORA-301`). Version 2 adds a two-stage workflow with AI extraction of lab manual PDFs via a stateless Cloudflare Worker calling Gemini, followed by user review with source page citations before running the browser-side simulation.
+The first version shipped with a fictional study in structured JSON (`AURORA-301`). Version 2 adds a two-stage workflow with AI extraction of lab manual PDFs via a stateless Node.js Vercel Function (`/api/extract-study`) calling Google Gemini (`gemini-3.5-flash-lite`), followed by user review with source page citations before running the browser-side simulation (replacing an initial Cloudflare Worker prototype to avoid Cloudflare Workers Free's 10 ms CPU limit).
 
 ## 2. Why this project
 
@@ -34,7 +34,7 @@ Both groups look at the same study plan from different ends of the sample journe
 ## 5. Non-goals (for now)
 
 - No real patient data, no real study data, and no employer-confidential data.
-- No accounts, database, or server-side storage of uploaded documents or extracted content (the Cloudflare Worker extraction endpoint is stateless and never stores or logs uploads).
+- No accounts, database, or server-side storage of uploaded documents or extracted content (the Vercel Node.js extraction endpoint is stateless and never stores or logs uploads).
 - Not a validated system and not intended for regulated use; results are planning estimates based on user-set assumptions.
 - No paid services. Free tiers only.
 
@@ -92,9 +92,9 @@ Both groups look at the same study plan from different ends of the sample journe
 
 ### 6.7 Stack
 
-- Vite, React and TypeScript, with plain CSS.
-- Static, client-side app with no backend.
-- Hosting is not decided. Any hosting project or deploy needs Mike's explicit approval.
+- Frontend: Vite, React, and TypeScript, with plain CSS (v1 shipped as a static client-side app).
+- AI extraction backend (added in PR #2 and migrated to Vercel in PR #3): stateless Node.js Vercel Function (`api/extract-study.ts` + `server/`) calling Google Gemini (`gemini-3.5-flash-lite`) using a server-side `GEMINI_API_KEY`.
+- Hosting: Mike chose private hosting on **Vercel Hobby** (project `kit-forecast`, `prj_a4c77kuOecsVQ992bsXyei73M7Ol`, team `michaelvaldes07-8585`, `https://kit-forecast.vercel.app`, Vercel Authentication enabled for All Deployments, not connected to GitHub, manual deployments only; nothing is deployed yet). Every deployment requires Mike's explicit approval.
 
 ## 7. Later
 
@@ -129,10 +129,10 @@ These are proposals only and need Mike's decision before any work starts:
 | ID | Question | Resolution |
 |---|---|---|
 | OQ-1 | Final product name (previously working name "Sample Simulator"). | Resolved Dec 27, 2026: **Kit Forecast** (repo name remains `mvaldes7/sample-simulator` for now). |
-| OQ-2 | Whether and where to host the app, and whether it stays private or becomes a public portfolio piece. Any hosting resource or deploy needs approval. | Open |
+| OQ-2 | Whether and where to host the app, and whether it stays private or becomes a public portfolio piece. Any hosting resource or deploy needs approval. | Resolved Dec 27, 2026: **Private hosting on Vercel Hobby** for now (empty project `kit-forecast`, `prj_a4c77kuOecsVQ992bsXyei73M7Ol`, `https://kit-forecast.vercel.app`, Vercel Authentication enabled for All Deployments, manual deploys only, not connected to GitHub); a public portfolio version would be a separate future decision. |
 | OQ-3 | Default loss probabilities for the fictional study. These should be clearly fictional assumptions, not presented as industry figures. | Open |
 | OQ-4 | Which proposed future ideas (section 7.2) to take on, and in what order. | Open |
-| OQ-5 | For AI import later: which free model or service to use, and how uploaded documents are handled without sending confidential files anywhere. | Open |
+| OQ-5 | For AI import later: which free model or service to use, and how uploaded documents are handled without sending confidential files anywhere. | Resolved Dec 27, 2026: **Google Gemini (`gemini-3.5-flash-lite`)** via server-side `GEMINI_API_KEY`, with no storage or logging of uploads; because Gemini's free tier may allow Google product-improvement use and human review (`https://ai.google.dev/gemini-api/terms`), only synthetic or non-confidential documents are permitted. |
 
 
 ## Document format & AI privacy notes (PR #2)
@@ -143,4 +143,5 @@ These are proposals only and need Mike's decision before any work starts:
 ## Hosting architecture notes (PR #3)
 
 - **Target platform:** Private single-project hosting on **Vercel Hobby** (Vite static frontend + Node.js Vercel Function at `/api/extract-study`, replacing the earlier Cloudflare Worker prototype to avoid Cloudflare Workers Free's 10 ms CPU limit on ~4 MB PDFs).
-- **Access control & honesty note:** Intended to run behind **Vercel Authentication set to All Deployments** (available on Hobby, enabled before the first deploy), with automatic Git deployments disabled via `vercel.json` (`git.deploymentEnabled: false`). Because a Vercel Function cannot programmatically verify Dashboard protection settings at runtime, the endpoint fails closed (`503`) unless `VERCEL_AUTH_PROTECTION_ENABLED=true` and exact `ALLOWED_ORIGINS` are configured, and rejects preview deployments by default.
+- **Project & access control (as of Dec 27, 2026):** Empty Vercel project `kit-forecast` (`prj_a4c77kuOecsVQ992bsXyei73M7Ol`, team `michaelvaldes07-8585`, https://vercel.com/michaelvaldes07-8585/kit-forecast, assigned domain `https://kit-forecast.vercel.app`) is created with **Vercel Authentication set to All Deployments**, **not connected to GitHub**, and manual deployments only (plus `git.deploymentEnabled: false` in `vercel.json`). `ALLOWED_ORIGINS` is set to `https://kit-forecast.vercel.app` for Production only; `GEMINI_API_KEY` and `VERCEL_AUTH_PROTECTION_ENABLED` are still unset, and nothing is deployed yet.
+- **Honesty note:** Because a Vercel Function cannot programmatically verify Vercel Dashboard protection settings at runtime, `/api/extract-study` fails closed (`503`) unless `VERCEL_AUTH_PROTECTION_ENABLED=true` and exact `ALLOWED_ORIGINS` are configured, and rejects preview deployments by default.
