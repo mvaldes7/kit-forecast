@@ -15,7 +15,7 @@ Items marked **Proposed** are ideas that Mike has not decided on yet.
 ## Current state (Dec 27, 2026)
 
 - **Repo:** private `mvaldes7/sample-simulator`, created Dec 27, 2026, with minimal README on `main`. No license.
-- **Build:** First version of Kit Forecast implemented in PR #1 with fictional study AURORA-301, pure TypeScript forecast and Monte Carlo simulation engine, interactive timeline/flow/inspector UI, unit tests, and GitHub Actions CI.
+- **Build:** First version merged to `main` as `d62d6d0`. PR #2 adds two-stage lab manual PDF import (`M6-1`, `M6-2`, `M6-3`) with a Cloudflare Worker Gemini extraction endpoint, page-cited Review & Correct gate, and mocked end-to-end tests.
 - **Deployment:** none. No hosting project exists, and any hosting resource or deploy needs Mike's explicit approval.
 - **Plane:** project "Sample Simulator" in workspace `miggys-projects`.
 
@@ -64,7 +64,7 @@ Items marked **Proposed** are ideas that Mike has not decided on yet.
 
 | ID | Task | Output | Status |
 |---|---|---|---|
-| M5-1 | Review of the first-version PR (Architect review and QA testing, on Mike's go-ahead) and Mike's merge decision | Review | Planned |
+| M5-1 | Review of the first-version PR (Architect review and QA testing, on Mike's go-ahead) and Mike's merge decision | Review | Done (PR #1 merged to `main` as `d62d6d0`, Dec 27, 2026) |
 | M5-2 | Decide hosting and deploy the first version, only with Mike's explicit approval (see OQ-2) | Deployment | Planned |
 | M5-3 | Address all 9 PR #1 QA findings (whole-study labels, stability hint wording, planned timeline wording, numeric input buffering, modal focus trap/restore, 44px mobile targets, direct whole-tube flow lane + scroll hints, destination shipment filter including inbound batches, and edge cases) | QA fixes | Done |
 
@@ -72,9 +72,9 @@ Items marked **Proposed** are ideas that Mike has not decided on yet.
 
 | ID | Task | Output | Status |
 |---|---|---|---|
-| M6-1 | Import a lab manual, protocol or other study document and extract the sample routing plan into the study file format | Feature | Planned |
-| M6-2 | User review and correction of extracted data before running the simulation, with extracted values citing their source pages | Feature | Planned |
-| M6-3 | Two-stage AI import workflow: first screen accepts lab manual upload and enrollment specs with a submit button opening the second-screen simulator, where enrollment controls remain adjustable | Feature | Planned |
+| M6-1 | Import a lab manual, protocol or other study document and extract the sample routing plan into the study file format | Feature | Done |
+| M6-2 | User review and correction of extracted data before running the simulation, with extracted values citing their source pages | Feature | Done |
+| M6-3 | Two-stage AI import workflow: first screen accepts lab manual upload and enrollment specs with a submit button opening the second-screen simulator, where enrollment controls remain adjustable | Feature | Done |
 
 ## M7 Proposed future ideas
 
