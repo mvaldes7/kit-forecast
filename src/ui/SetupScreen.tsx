@@ -6,7 +6,7 @@ import {
   type StudyExtractionResult,
 } from "../study/extraction";
 import { buildMockLabManualExtraction } from "../study/fictionalExtractionDemo";
-import { parseStudyJsonText } from "../study/parseStudy";
+import { isValidIsoDate, parseStudyJsonText } from "../study/parseStudy";
 import {
   MAX_STUDY_UPLOAD_BYTES,
   type EnrollmentParams,
@@ -24,6 +24,24 @@ interface SetupScreenProps {
 
 const EXTRACT_API_URL =
   import.meta.env.VITE_EXTRACT_API_URL?.trim() || "/api/extract-study";
+
+const CLIENT_EXTRACT_TIMEOUT_MS = 30_000;
+
+function validateSetupEnrollment(enrollment: EnrollmentParams): string | null {
+  if (!Number.isInteger(enrollment.subjectCount) || enrollment.subjectCount < 1 || enrollment.subjectCount > 500) {
+    return "Enrolled subjects must be a whole number between 1 and 500.";
+  }
+  if (!Number.isInteger(enrollment.siteCount) || enrollment.siteCount < 1 || enrollment.siteCount > 50) {
+    return "Clinical sites must be a whole number between 1 and 50.";
+  }
+  if (!Number.isInteger(enrollment.enrollmentWeeks) || enrollment.enrollmentWeeks < 1 || enrollment.enrollmentWeeks > 104) {
+    return "Enrollment duration must be between 1 and 104 weeks.";
+  }
+  if (!isValidIsoDate(enrollment.startDate)) {
+    return "Start date must be a valid YYYY-MM-DD calendar date between 1900 and 2100.";
+  }
+  return null;
+}
 
 interface SetupNumberProps {
   id: string;
@@ -118,9 +136,29 @@ export function SetupScreen({
   const [submitting, setSubmitting] = useState(false);
   const [jsonErrors, setJsonErrors] = useState<StudyValidationError[]>([]);
   const [jsonStatus, setJsonStatus] = useState<string>("");
+  const [startDateError, setStartDateError] = useState<string | null>(null);
 
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const requestGenRef = useRef(0);
+
+  useEffect(() => {
+    headingRef.current?.focus();
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
+  const cancelInFlightExtraction = () => {
+    requestGenRef.current += 1;
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    setSubmitting(false);
+  };
 
   const validateAndSelectPdf = async (file: File | null) => {
     setPdfError(null);
@@ -155,6 +193,23 @@ export function SetupScreen({
       setPdfError("Choose a lab manual PDF first, or use the fictional demo or JSON upload below.");
       return;
     }
+    const enrollmentError = validateSetupEnrollment(enrollment);
+    if (enrollmentError) {
+      setPdfError(enrollmentError);
+      return;
+    }
+
+    cancelInFlightExtraction();
+    const myGen = requestGenRef.current;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    let timedOut = false;
+    const timeoutId = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, CLIENT_EXTRACT_TIMEOUT_MS);
+
     setSubmitting(true);
     setPdfError(null);
 
@@ -165,36 +220,80 @@ export function SetupScreen({
       const response = await fetch(EXTRACT_API_URL, {
         method: "POST",
         body: form,
+        signal: controller.signal,
       });
 
-      const contentType = response.headers.get("content-type") ?? "";
+      if (requestGenRef.current !== myGen) return;
+
+      const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
       if (!contentType.includes("application/json")) {
-        throw new Error(
-          "The AI extraction endpoint is not configured for this build yet. Try the fictional lab manual demo below, or upload a structured study JSON."
+        if (response.status === 404) {
+          setPdfError(
+            "The AI extraction endpoint is not enabled on this deployment. Try the fictional lab manual demo below, or upload a study JSON file."
+          );
+          return;
+        }
+        if (response.status >= 500) {
+          setPdfError(
+            `The extraction service is temporarily unavailable (HTTP ${response.status}). Please try again in a moment, or use the fictional demo or JSON upload.`
+          );
+          return;
+        }
+        setPdfError(
+          `The extraction service returned an unexpected response (HTTP ${response.status}). Try the fictional lab manual demo or upload a study JSON file.`
         );
+        return;
       }
 
       const payload = (await response.json()) as { error?: string };
+      if (requestGenRef.current !== myGen) return;
+
       if (!response.ok) {
-        throw new Error(payload.error || `Extraction failed with HTTP ${response.status}.`);
+        if (response.status === 401 || response.status === 403) {
+          setPdfError(
+            "This extraction endpoint requires authorization before processing PDFs. Try the fictional demo or upload a study JSON file."
+          );
+          return;
+        }
+        if (response.status === 429) {
+          setPdfError(
+            payload.error ||
+              "Too many extraction requests or AI quota reached. Wait a minute and try again."
+          );
+          return;
+        }
+        setPdfError(payload.error || `Extraction failed (HTTP ${response.status}). Please try again.`);
+        return;
       }
 
       const result = normalizeExtractionPayload(payload, selectedPdf.name, false);
       onExtractionReady(result);
     } catch (err) {
+      if (requestGenRef.current !== myGen) return;
+      if (err instanceof DOMException && err.name === "AbortError") {
+        if (timedOut) {
+          setPdfError(
+            "Extraction timed out after 30 seconds. Try a smaller PDF, retry in a moment, or use the fictional demo."
+          );
+        }
+        return;
+      }
       setPdfError(
-        err instanceof Error
-          ? err.message
-          : "Could not reach the extraction endpoint. Try the fictional lab manual demo or JSON upload."
+        "Could not reach the extraction service. Check your network connection, or try the fictional lab manual demo or JSON upload."
       );
     } finally {
-      setSubmitting(false);
+      window.clearTimeout(timeoutId);
+      if (requestGenRef.current === myGen) {
+        abortControllerRef.current = null;
+        setSubmitting(false);
+      }
     }
   };
 
   const handleJsonUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    cancelInFlightExtraction();
     setJsonErrors([]);
     setJsonStatus("");
 
@@ -213,11 +312,33 @@ export function SetupScreen({
     const res = parseStudyJsonText(text);
     if (!res.ok) {
       setJsonErrors(res.errors);
-      setJsonStatus(`"${file.name}" has ${res.errors.length} validation error${res.errors.length === 1 ? "" : "s"}.`);
+      setJsonStatus(
+        `"${file.name}" has ${res.errors.length} validation error${res.errors.length === 1 ? "" : "s"}.`
+      );
     } else {
       onLoadJsonStudy(res.study);
     }
     e.target.value = "";
+  };
+
+  const handleOpenMockDemo = () => {
+    const enrollmentError = validateSetupEnrollment(enrollment);
+    if (enrollmentError) {
+      setPdfError(enrollmentError);
+      return;
+    }
+    cancelInFlightExtraction();
+    onExtractionReady(buildMockLabManualExtraction(enrollment));
+  };
+
+  const handleOpenSample = () => {
+    const enrollmentError = validateSetupEnrollment(enrollment);
+    if (enrollmentError) {
+      setPdfError(enrollmentError);
+      return;
+    }
+    cancelInFlightExtraction();
+    onStartFictionalStudy();
   };
 
   const sfPct = Math.round(enrollment.screeningFailureRate * 1000) / 10;
@@ -235,13 +356,14 @@ export function SetupScreen({
 
       <form className="setup-grid" onSubmit={handleSubmitPdf} noValidate>
         <section className="card setup-card" aria-labelledby="upload-heading">
-          <h2 id="upload-heading" className="card-title">
+          <h2 id="upload-heading" ref={headingRef} tabIndex={-1} className="card-title">
             1. Upload lab manual (PDF)
           </h2>
           <p className="card-subtitle">
-            Upload a synthetic or non-confidential lab manual PDF. Kit Forecast extracts visits,
-            tube codes, aliquots, storage rules, stability windows, and routes with page citations
-            for your review before simulating.
+            Upload a synthetic or non-confidential lab manual PDF (PDF and study JSON only; Word
+            and other document formats are not yet supported). Kit Forecast extracts visits, tube
+            codes, aliquots, storage rules, stability windows, and routes with page citations for
+            your review before simulating.
           </p>
 
           <div
@@ -259,6 +381,8 @@ export function SetupScreen({
               type="file"
               accept=".pdf,application/pdf"
               className="sr-only"
+              tabIndex={-1}
+              aria-hidden="true"
               onChange={(e) => {
                 const file = e.target.files?.[0] ?? null;
                 void validateAndSelectPdf(file);
@@ -272,17 +396,18 @@ export function SetupScreen({
               <p className="dropzone-sub">
                 {selectedPdf
                   ? `${(selectedPdf.size / 1024).toFixed(1)} KB · Valid PDF header detected`
-                  : "PDF only, up to 10 MB. Files are never stored or logged."}
+                  : "PDF only, up to 4 MB. Kit Forecast does not store uploaded files."}
               </p>
               <div className="dropzone-actions">
                 <button
                   type="button"
                   className="btn btn-secondary"
+                  disabled={submitting}
                   onClick={() => pdfInputRef.current?.click()}
                 >
                   {selectedPdf ? "Choose a different PDF…" : "Choose lab manual PDF…"}
                 </button>
-                {selectedPdf ? (
+                {selectedPdf && !submitting ? (
                   <button
                     type="button"
                     className="btn btn-ghost"
@@ -308,13 +433,27 @@ export function SetupScreen({
           </div>
 
           <div className="setup-submit-row">
-            <button
-              type="submit"
-              className="btn btn-primary setup-submit-btn"
-              disabled={submitting}
-            >
-              {submitting ? "Extracting study plan…" : "Submit & extract study plan"}
-            </button>
+            <div className="setup-submit-actions">
+              <button
+                type="submit"
+                className="btn btn-primary setup-submit-btn"
+                disabled={submitting}
+              >
+                {submitting ? "Extracting study plan…" : "Submit & extract study plan"}
+              </button>
+              {submitting ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => {
+                    cancelInFlightExtraction();
+                    setPdfError("Extraction cancelled.");
+                  }}
+                >
+                  Cancel extraction
+                </button>
+              ) : null}
+            </div>
             <p className="field-hint">
               You will review extracted fields, page citations, and flagged items before simulation
               results are finalized.
@@ -327,14 +466,14 @@ export function SetupScreen({
               <button
                 type="button"
                 className="btn btn-secondary"
-                onClick={() => onExtractionReady(buildMockLabManualExtraction(enrollment))}
+                onClick={handleOpenMockDemo}
               >
                 Try fictional lab manual demo (mocked extraction)
               </button>
               <button
                 type="button"
                 className="btn btn-secondary"
-                onClick={onStartFictionalStudy}
+                onClick={handleOpenSample}
               >
                 Open fictional AURORA-301 study
               </button>
@@ -344,6 +483,8 @@ export function SetupScreen({
                 type="file"
                 accept=".json,application/json"
                 className="sr-only"
+                tabIndex={-1}
+                aria-hidden="true"
                 onChange={handleJsonUpload}
               />
               <button
@@ -377,8 +518,8 @@ export function SetupScreen({
             2. Enrollment specifications
           </h2>
           <p className="card-subtitle">
-            Define your study’s enrollment plan now. These same controls remain available on Stage 2
-            for live adjustments.
+            Define your study’s enrollment plan now. Applied to PDF extractions and the built-in
+            sample study (uploaded study JSON files use their own enrollment settings).
           </p>
 
           <div className="fields-stack">
@@ -409,14 +550,27 @@ export function SetupScreen({
                 <input
                   id="setup-start"
                   type="date"
+                  min="1900-01-01"
+                  max="2100-12-31"
                   value={enrollment.startDate}
+                  aria-invalid={startDateError ? true : undefined}
                   onChange={(e) => {
-                    if (/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) {
-                      onChangeEnrollment({ startDate: e.target.value });
+                    const val = e.target.value;
+                    if (!/^\d{4}-\d{2}-\d{2}$/.test(val)) return;
+                    onChangeEnrollment({ startDate: val });
+                    if (!isValidIsoDate(val)) {
+                      setStartDateError("Enter a valid date between 1900-01-01 and 2100-12-31.");
+                    } else {
+                      setStartDateError(null);
                     }
                   }}
                   className="text-input"
                 />
+                {startDateError ? (
+                  <p className="field-error" role="status" aria-live="polite">
+                    {startDateError}
+                  </p>
+                ) : null}
               </div>
 
               <SetupNumberField
@@ -479,9 +633,19 @@ export function SetupScreen({
           </div>
 
           <div className="privacy-box">
-            <strong>Privacy &amp; safety:</strong> Use synthetic or non-confidential test documents
-            only. Uploaded PDFs are validated for type and size, treated as untrusted data, and
-            never stored or logged.
+            <strong>Privacy &amp; data handling:</strong> Kit Forecast does not store uploaded files
+            or extracted content. Uploaded PDFs are sent to Google Gemini for extraction. On
+            Gemini&apos;s free tier, Google may use submitted content to improve its products and
+            human reviewers may read it (
+            <a
+              className="privacy-link"
+              href="https://ai.google.dev/gemini-api/terms"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Gemini API terms
+            </a>
+            ). Upload only synthetic or non-confidential documents.
           </div>
         </section>
       </form>

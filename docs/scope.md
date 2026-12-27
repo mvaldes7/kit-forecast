@@ -133,3 +133,9 @@ These are proposals only and need Mike's decision before any work starts:
 | OQ-3 | Default loss probabilities for the fictional study. These should be clearly fictional assumptions, not presented as industry figures. | Open |
 | OQ-4 | Which proposed future ideas (section 7.2) to take on, and in what order. | Open |
 | OQ-5 | For AI import later: which free model or service to use, and how uploaded documents are handled without sending confidential files anywhere. | Open |
+
+
+## Document format & AI privacy notes (PR #2)
+
+- **Accepted file formats:** The current AI import workflow accepts **PDF lab manuals (up to 4 MB)** and **structured study JSON** only. Word (.docx) and other study document formats are not yet supported (tracked as `M6-8` in `ROADMAP.md`).
+- **AI extraction privacy:** Kit Forecast does not store uploaded files or extracted content. Uploaded PDFs are sent to Google Gemini (`gemini-3.5-flash-lite`) for extraction. On Gemini's free tier, Google may use submitted content to improve its products and human reviewers may read it (`https://ai.google.dev/gemini-api/terms`). Upload only synthetic or non-confidential documents.

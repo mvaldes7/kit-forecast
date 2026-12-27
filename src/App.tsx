@@ -64,6 +64,15 @@ export function App() {
   const clampedWeekIndex = Math.min(currentWeekIndex, Math.max(0, totalWeeks - 1));
 
   const rafRef = useRef<number | null>(null);
+  const simMainRef = useRef<HTMLElement | null>(null);
+  const prevStageRef = useRef<AppStage>(stage);
+
+  useEffect(() => {
+    if (prevStageRef.current !== stage && stage === "simulate") {
+      simMainRef.current?.focus();
+    }
+    prevStageRef.current = stage;
+  }, [stage]);
   const lastStepTimeRef = useRef<number>(0);
 
   useEffect(() => {
@@ -181,7 +190,7 @@ export function App() {
             enrollment={enrollment}
             onChangeEnrollment={handleChangeEnrollment}
             onStartFictionalStudy={() => enterSimulator(BUNDLED_STUDY, true)}
-            onLoadJsonStudy={(loaded) => enterSimulator(loaded, true)}
+            onLoadJsonStudy={(loaded) => enterSimulator(loaded, false)}
             onExtractionReady={(res) => {
               setPendingExtraction(res);
               setStage("review");
@@ -199,7 +208,7 @@ export function App() {
         </main>
       ) : (
         <div className="workspace-layout">
-          <main id="main-content" className="main-column">
+          <main id="main-content" ref={simMainRef} tabIndex={-1} className="main-column">
             {forecastResult && !forecastResult.ok ? (
               <section className="card error-card" role="alert">
                 <h2 className="card-title">Forecast limit reached</h2>

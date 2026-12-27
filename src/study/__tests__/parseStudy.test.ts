@@ -67,3 +67,20 @@ describe("parseStudy", () => {
     }
   });
 });
+
+describe("parseStudy date range & friendly JSON errors", () => {
+  it("rejects out-of-range startDate years like 0002-01-01", () => {
+    const copy = structuredClone(fictionalStudy);
+    copy.defaultEnrollment.startDate = "0002-01-01";
+    const res = parseStudy(copy);
+    expect(res.ok).toBe(false);
+  });
+
+  it("returns a friendly non-technical message on malformed JSON", () => {
+    const res = parseStudyJsonText("{ bad json");
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.errors[0].message).toContain("could not be parsed");
+    }
+  });
+});

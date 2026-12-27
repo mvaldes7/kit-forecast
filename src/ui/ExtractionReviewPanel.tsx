@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { StudyExtractionResult } from "../study/extraction";
 import { parseStudyJsonText } from "../study/parseStudy";
 import {
@@ -38,14 +38,41 @@ export function ExtractionReviewPanel({
 
   const [draftText, setDraftText] = useState<string>(initialText);
   const [submitAttempted, setSubmitAttempted] = useState(false);
+  const [acknowledgeFlags, setAcknowledgeFlags] = useState(false);
+  const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
 
+  useEffect(() => {
+    setDraftText(initialText);
+    setSubmitAttempted(false);
+    setAcknowledgeFlags(false);
+    setShowDiscardConfirm(false);
+  }, [initialText]);
+
+  useEffect(() => {
+    headingRef.current?.focus();
+  }, []);
+
+  const isEditedByUser = draftText.trim() !== initialText.trim();
   const parsed = useMemo(() => parseStudyJsonText(draftText), [draftText]);
   const validationErrors: StudyValidationError[] = parsed.ok ? [] : parsed.errors;
-  const previewStudy: StudyPlan | null = parsed.ok ? parsed.study : extraction.validStudy;
+  // Never display a stale previous valid preview when current edited JSON is invalid
+  const previewStudy: StudyPlan | null = parsed.ok ? parsed.study : null;
+
+  const hasUnresolvedFlags = extraction.uncertainFields.length > 0;
+  const canApprove = parsed.ok && (!hasUnresolvedFlags || acknowledgeFlags);
+
+  const handleRequestBack = () => {
+    if (isEditedByUser) {
+      setShowDiscardConfirm(true);
+      return;
+    }
+    onBackToSetup();
+  };
 
   const handleApprove = () => {
     setSubmitAttempted(true);
-    if (!parsed.ok) return;
+    if (!parsed.ok || !canApprove) return;
     onApproveStudy(parsed.study);
   };
 
@@ -63,7 +90,7 @@ export function ExtractionReviewPanel({
         <div className="card-header">
           <div>
             <div className="brand-title-row">
-              <h2 id="review-heading" className="card-title">
+              <h2 id="review-heading" ref={headingRef} tabIndex={-1} className="card-title">
                 Review and correct extracted study plan
               </h2>
               {extraction.isMockedDemo ? (
@@ -71,16 +98,44 @@ export function ExtractionReviewPanel({
               ) : (
                 <span className="badge badge-accent">AI extraction draft</span>
               )}
+              {isEditedByUser ? (
+                <span className="badge badge-edited" aria-live="polite">
+                  Edited by user
+                </span>
+              ) : null}
             </div>
             <p className="card-subtitle">
-              Source: <strong>{extraction.sourceLabel}</strong>. Check page citations and flagged
-              fields below, edit the JSON if needed, then approve to run the simulator.
+              Source: <strong>{extraction.sourceLabel}</strong>
+              {extraction.sourcePageCount ? ` (${extraction.sourcePageCount} pages detected)` : ""}.{" "}
+              Check page citations and flagged fields below, edit the JSON if needed, then approve
+              to run the simulator.
             </p>
           </div>
-          <button type="button" className="btn btn-ghost" onClick={onBackToSetup}>
+          <button type="button" className="btn btn-ghost" onClick={handleRequestBack}>
             ← Back to setup
           </button>
         </div>
+
+        {showDiscardConfirm ? (
+          <div className="confirm-discard-bar" role="alertdialog" aria-label="Discard unsaved edits">
+            <p className="confirm-discard-text">
+              You have unsaved edits to this extraction. Returning to setup will discard your
+              changes and clear the selected PDF.
+            </p>
+            <div className="confirm-discard-actions">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setShowDiscardConfirm(false)}
+              >
+                Keep editing
+              </button>
+              <button type="button" className="btn btn-primary" onClick={onBackToSetup}>
+                Discard &amp; go back
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         {extraction.warnings.length > 0 ? (
           <div className="ai-roadmap-note" role="note">
@@ -116,16 +171,37 @@ export function ExtractionReviewPanel({
           </div>
         ) : null}
 
-        {extraction.citations.length > 0 ? (
-          <div className="review-section">
-            <h3 className="review-subheading">
-              Source page citations ({extraction.citations.length})
-            </h3>
+        <div className="review-section">
+          <h3 className="review-subheading">
+            Source page citations ({extraction.citations.length})
+            {isEditedByUser ? (
+              <span className="citation-ref-note">
+                {" "}
+                · Original extraction citations (for reference — study edited by user)
+              </span>
+            ) : null}
+          </h3>
+          {extraction.citations.length === 0 ? (
+            <div className="loss-callout" role="alert">
+              No source page citations were returned for this extraction. Manually verify visits,
+              tube types, storage conditions, and routing against the source PDF before approving.
+            </div>
+          ) : (
             <ul className="citation-list">
               {extraction.citations.map((cit, idx) => (
                 <li key={`${cit.path}-${idx}`} className="citation-card">
                   <div className="citation-top">
-                    <span className="badge badge-neutral">Page {cit.page}</span>
+                    {cit.pageStatus === "valid" && cit.page !== null ? (
+                      <span className="badge badge-neutral">Page {cit.page}</span>
+                    ) : cit.pageStatus === "out_of_range" && cit.page !== null ? (
+                      <span className="badge badge-warn">
+                        Page {cit.page} (exceeds {extraction.sourcePageCount}-page PDF)
+                      </span>
+                    ) : (
+                      <span className="badge badge-warn">
+                        Invalid page{cit.rawPage ? ` (${cit.rawPage})` : ""}
+                      </span>
+                    )}
                     <code className="mono-id" translate="no">
                       {cit.path}
                     </code>
@@ -134,12 +210,12 @@ export function ExtractionReviewPanel({
                 </li>
               ))}
             </ul>
-          </div>
-        ) : null}
+          )}
+        </div>
 
-        {previewStudy ? (
-          <div className="review-section">
-            <h3 className="review-subheading">Extracted schedule preview</h3>
+        <div className="review-section">
+          <h3 className="review-subheading">Extracted schedule preview</h3>
+          {previewStudy ? (
             <div className="table-scroll">
               <table className="data-table">
                 <thead>
@@ -179,8 +255,13 @@ export function ExtractionReviewPanel({
                 </tbody>
               </table>
             </div>
-          </div>
-        ) : null}
+          ) : (
+            <div className="loss-callout" role="alert">
+              Schedule preview is hidden while the study JSON has validation errors. Fix the issues
+              below to refresh the preview and enable approval.
+            </div>
+          )}
+        </div>
 
         <div className="review-section">
           <div className="review-editor-header">
@@ -193,7 +274,9 @@ export function ExtractionReviewPanel({
               }`}
             >
               {validationErrors.length === 0
-                ? "Schema valid"
+                ? isEditedByUser
+                  ? "Schema valid (edited)"
+                  : "Schema valid"
                 : `${validationErrors.length} validation error${validationErrors.length === 1 ? "" : "s"}`}
             </span>
           </div>
@@ -220,20 +303,44 @@ export function ExtractionReviewPanel({
           />
         </div>
 
+        {hasUnresolvedFlags ? (
+          <div className="approve-ack-box" role="note">
+            <p className="approve-ack-warning">
+              <strong>
+                {extraction.uncertainFields.length} flagged item
+                {extraction.uncertainFields.length === 1 ? "" : "s"} need verification:
+              </strong>{" "}
+              confirm you have reviewed the flagged fields and citations above before approving.
+            </p>
+            <label className="approve-ack-label">
+              <input
+                type="checkbox"
+                checked={acknowledgeFlags}
+                onChange={(e) => setAcknowledgeFlags(e.target.checked)}
+              />
+              <span>
+                I reviewed the unresolved flags and warnings and want to approve this study.
+              </span>
+            </label>
+          </div>
+        ) : null}
+
         <div className="review-footer">
           <p className="field-hint">
             {submitAttempted && !parsed.ok
               ? "Resolve the schema validation errors above before running the simulation."
-              : "Simulation results are only finalized after you approve this reviewed study plan."}
+              : hasUnresolvedFlags && !acknowledgeFlags
+                ? "Acknowledge the flagged items above to enable approval."
+                : "Simulation results are only finalized after you approve this reviewed study plan."}
           </p>
           <div className="modal-footer-actions">
-            <button type="button" className="btn btn-ghost" onClick={onBackToSetup}>
+            <button type="button" className="btn btn-ghost" onClick={handleRequestBack}>
               Cancel
             </button>
             <button
               type="button"
               className="btn btn-primary"
-              disabled={!parsed.ok}
+              disabled={!canApprove}
               onClick={handleApprove}
             >
               Approve &amp; open simulator

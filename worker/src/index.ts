@@ -1,15 +1,25 @@
 import {
+  estimatePdfPageCount,
   isPdfMagicBytes,
   MAX_PDF_UPLOAD_BYTES,
   normalizeExtractionPayload,
 } from "../../src/study/extraction";
-import { callGeminiPdfExtraction } from "./gemini";
+import { callGeminiPdfExtraction, GeminiUpstreamError } from "./gemini";
 import { InMemoryRateLimiter } from "./rateLimit";
+
+export interface CloudflareRateLimiterBinding {
+  limit(options: { key: string }): Promise<{ success: boolean }>;
+}
 
 export interface WorkerEnv {
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
   ALLOWED_ORIGINS?: string;
+  /** "access_or_token" (default, fail-closed) or "none" (local dev only) */
+  AUTH_MODE?: string;
+  REQUIRE_CF_ACCESS?: string;
+  EXTRACT_AUTH_TOKEN?: string;
+  RATE_LIMITER?: CloudflareRateLimiterBinding;
 }
 
 export interface HandlerDeps {
@@ -18,9 +28,12 @@ export interface HandlerDeps {
   now?: () => number;
 }
 
+const DEFAULT_MODEL = "gemini-3.5-flash-lite";
+const MAX_MULTIPART_BODY_BYTES = MAX_PDF_UPLOAD_BYTES + 65_536;
+
 const DEFAULT_RATE_LIMITER = new InMemoryRateLimiter({
   maxRequests: 5,
-  windowMs: 15 * 60 * 1000, // 5 requests per 15 minutes per IP
+  windowMs: 15 * 60 * 1000,
 });
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -46,7 +59,7 @@ function buildCorsHeaders(origin: string | null, allowed: Set<string>): Record<s
     return {
       "Access-Control-Allow-Origin": origin,
       "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Extract-Token",
       "Access-Control-Max-Age": "600",
       Vary: "Origin",
     };
@@ -71,16 +84,117 @@ function jsonResponse(
   });
 }
 
+/**
+ * Rely on Cloudflare's CF-Connecting-IP header rather than client-spoofable X-Forwarded-For.
+ */
 function getClientIp(request: Request): string {
   const cfIp = request.headers.get("cf-connecting-ip")?.trim();
-  if (cfIp) return cfIp;
-  const xff = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  return xff || "unknown";
+  return cfIp || "unknown";
+}
+
+function timingSafeEqualString(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  if (ab.length !== bb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < ab.length; i++) {
+    diff |= ab[i] ^ bb[i];
+  }
+  return diff === 0;
+}
+
+/**
+ * Streams request body while counting exact bytes so missing/spoofed Content-Length headers
+ * cannot bypass the 4 MB upload limit before multipart parsing.
+ */
+async function readBodyWithinLimit(
+  request: Request,
+  maxBytes: number
+): Promise<{ ok: true; bytes: Uint8Array } | { ok: false }> {
+  if (!request.body) {
+    return { ok: true, bytes: new Uint8Array(0) };
+  }
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        return { ok: false };
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { ok: true, bytes: out };
+}
+
+function checkAuth(
+  request: Request,
+  env: WorkerEnv
+): { ok: true } | { ok: false; status: number; message: string } {
+  const mode = (env.AUTH_MODE ?? "access_or_token").trim().toLowerCase();
+  if (mode === "none") {
+    return { ok: true };
+  }
+
+  const requireAccess = env.REQUIRE_CF_ACCESS === "true";
+  const hasTokenConfig = Boolean(env.EXTRACT_AUTH_TOKEN && env.EXTRACT_AUTH_TOKEN.trim().length > 0);
+
+  if (!requireAccess && !hasTokenConfig) {
+    return {
+      ok: false,
+      status: 503,
+      message: "Endpoint authentication is not configured.",
+    };
+  }
+
+  if (requireAccess) {
+    const accessJwt = request.headers.get("cf-access-jwt-assertion")?.trim();
+    if (accessJwt && accessJwt.length > 0) {
+      return { ok: true };
+    }
+  }
+
+  if (hasTokenConfig) {
+    const expected = env.EXTRACT_AUTH_TOKEN!.trim();
+    const headerToken = request.headers.get("x-extract-token")?.trim();
+    const authHeader = request.headers.get("authorization")?.trim();
+    const bearer =
+      authHeader && authHeader.toLowerCase().startsWith("bearer ")
+        ? authHeader.slice(7).trim()
+        : "";
+    const provided = headerToken || bearer;
+    if (provided && timingSafeEqualString(provided, expected)) {
+      return { ok: true };
+    }
+  }
+
+  return {
+    ok: false,
+    status: 401,
+    message: "Authentication required.",
+  };
 }
 
 /**
  * Pure request handler with injectable deps for deterministic unit testing.
- * Privacy guarantee: never stores or logs uploaded PDF bytes, filenames, or extracted study content.
+ * Privacy: Kit Forecast never stores or logs uploaded PDF bytes, filenames, or extracted content.
  */
 export async function handleRequest(
   request: Request,
@@ -93,7 +207,7 @@ export async function handleRequest(
   const corsHeaders = buildCorsHeaders(origin, allowedOrigins);
 
   if (request.method === "OPTIONS") {
-    if (origin && !allowedOrigins.has(origin)) {
+    if (allowedOrigins.size === 0 || !origin || !allowedOrigins.has(origin)) {
       return jsonResponse(403, { error: "Origin not allowed." }, {});
     }
     return new Response(null, {
@@ -114,30 +228,50 @@ export async function handleRequest(
     return jsonResponse(405, { error: "Method not allowed. Use POST." }, corsHeaders);
   }
 
-  if (origin && !allowedOrigins.has(origin)) {
+  // Fail-closed Origin enforcement on POST /api/extract-study
+  if (allowedOrigins.size === 0 || !origin || !allowedOrigins.has(origin)) {
     return jsonResponse(403, { error: "Origin not allowed." }, {});
   }
 
-  // Rate limiting
-  const limiter = deps.rateLimiter ?? DEFAULT_RATE_LIMITER;
-  const rate = limiter.check(getClientIp(request), deps.now ? deps.now() : Date.now());
-  if (!rate.allowed) {
-    return jsonResponse(
-      429,
-      { error: "Too many extraction requests. Please wait and try again." },
-      corsHeaders,
-      { "Retry-After": String(rate.retryAfterSeconds) }
-    );
+  // Fail-closed authentication check
+  const auth = checkAuth(request, env);
+  if (!auth.ok) {
+    return jsonResponse(auth.status, { error: auth.message }, corsHeaders);
   }
 
-  // Early Content-Length check before buffering body
+  // Rate limiting (Cloudflare binding when configured; per-isolate fallback otherwise)
+  const clientIp = getClientIp(request);
+  if (env.RATE_LIMITER) {
+    const { success } = await env.RATE_LIMITER.limit({ key: clientIp });
+    if (!success) {
+      return jsonResponse(
+        429,
+        { error: "Too many extraction requests. Please wait and try again." },
+        corsHeaders,
+        { "Retry-After": "60" }
+      );
+    }
+  } else {
+    const limiter = deps.rateLimiter ?? DEFAULT_RATE_LIMITER;
+    const rate = limiter.check(clientIp, deps.now ? deps.now() : Date.now());
+    if (!rate.allowed) {
+      return jsonResponse(
+        429,
+        { error: "Too many extraction requests. Please wait and try again." },
+        corsHeaders,
+        { "Retry-After": String(rate.retryAfterSeconds) }
+      );
+    }
+  }
+
+  // Early Content-Length check
   const contentLengthHeader = request.headers.get("content-length");
   if (contentLengthHeader) {
     const contentLength = Number(contentLengthHeader);
-    if (Number.isFinite(contentLength) && contentLength > MAX_PDF_UPLOAD_BYTES + 65_536) {
+    if (Number.isFinite(contentLength) && contentLength > MAX_MULTIPART_BODY_BYTES) {
       return jsonResponse(
         413,
-        { error: "Uploaded file exceeds the 10 MB PDF size limit." },
+        { error: "Uploaded file exceeds the 4 MB PDF size limit." },
         corsHeaders
       );
     }
@@ -152,9 +286,24 @@ export async function handleRequest(
     );
   }
 
+  // Streamed body byte counting (enforces limit even when Content-Length is omitted)
+  const bodyResult = await readBodyWithinLimit(request, MAX_MULTIPART_BODY_BYTES);
+  if (!bodyResult.ok) {
+    return jsonResponse(
+      413,
+      { error: "Uploaded file exceeds the 4 MB PDF size limit." },
+      corsHeaders
+    );
+  }
+
   let formData: FormData;
   try {
-    formData = await request.formData();
+    const boundedRequest = new Request(request.url, {
+      method: "POST",
+      headers: { "content-type": contentType },
+      body: bodyResult.bytes.slice().buffer,
+    });
+    formData = await boundedRequest.formData();
   } catch {
     return jsonResponse(400, { error: "Malformed multipart form payload." }, corsHeaders);
   }
@@ -171,7 +320,7 @@ export async function handleRequest(
   if (fileEntry.size > MAX_PDF_UPLOAD_BYTES) {
     return jsonResponse(
       413,
-      { error: "Uploaded file exceeds the 10 MB PDF size limit." },
+      { error: "Uploaded file exceeds the 4 MB PDF size limit." },
       corsHeaders
     );
   }
@@ -185,7 +334,7 @@ export async function handleRequest(
   if (bytes.byteLength > MAX_PDF_UPLOAD_BYTES) {
     return jsonResponse(
       413,
-      { error: "Uploaded file exceeds the 10 MB PDF size limit." },
+      { error: "Uploaded file exceeds the 4 MB PDF size limit." },
       corsHeaders
     );
   }
@@ -206,17 +355,35 @@ export async function handleRequest(
     );
   }
 
+  const sourcePageCount = estimatePdfPageCount(bytes);
+
   try {
     const rawModelOutput = await callGeminiPdfExtraction({
       apiKey: env.GEMINI_API_KEY,
-      model: env.GEMINI_MODEL || "gemini-2.5-flash",
+      model: env.GEMINI_MODEL || DEFAULT_MODEL,
       pdfBytes: bytes,
       fetchImpl: deps.fetchImpl,
     });
 
-    const normalized = normalizeExtractionPayload(rawModelOutput, "Uploaded lab manual PDF", false);
+    const normalized = normalizeExtractionPayload(
+      rawModelOutput,
+      "Uploaded lab manual PDF",
+      false,
+      sourcePageCount
+    );
     return jsonResponse(200, normalized, corsHeaders);
-  } catch {
+  } catch (err) {
+    if (err instanceof GeminiUpstreamError && err.status === 429) {
+      return jsonResponse(
+        429,
+        {
+          error:
+            "Gemini free-tier quota is temporarily exhausted. Wait a minute and try again, or use the fictional demo or JSON upload.",
+        },
+        corsHeaders,
+        { "Retry-After": "60" }
+      );
+    }
     // Generic error response: never echo document bytes, stack traces, or upstream credentials
     return jsonResponse(
       502,

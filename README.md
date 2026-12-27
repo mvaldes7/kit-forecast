@@ -27,14 +27,14 @@ Clinical trial sample collection, routing, and Monte Carlo logistics simulator f
 
 Kit Forecast uses a two-stage workflow:
 
-1. **Stage 1 — Setup & intake:** Upload a lab manual PDF (validated for `%PDF-` magic bytes and 10 MB max) and configure enrollment specs, or open the fictional `AURORA-301` study, upload a study JSON, or try the mocked fictional `HELIOS-204` lab manual demo.
+1. **Stage 1 — Setup & intake:** Upload a lab manual PDF (validated for `%PDF-` magic bytes and 4 MB max) and configure enrollment specs, or open the fictional `AURORA-301` study, upload a study JSON, or try the mocked fictional `HELIOS-204` lab manual demo.
 2. **Review & correct gate:** Extracted visits, tube codes, aliquots, storage conditions, stability windows, and routes are validated through the shared `parseStudy()` boundary and presented with source page citations and flagged missing/uncertain fields. Users review and edit before approving the study for simulation.
 3. **Stage 2 — Interactive simulator:** Runs the seeded Monte Carlo simulation entirely in the browser with Stage 1 enrollment specs carried over and still editable live.
 
 ### Cloudflare Worker endpoint (`worker/src/index.ts`)
 
 - **Stateless & zero-storage:** Never stores or logs uploaded PDF bytes, filenames, or extracted content.
-- **Security controls:** Strict CORS origin allowlist (`ALLOWED_ORIGINS`), security headers (`nosniff`, `DENY`, `no-store`, `CSP: default-src 'none'`), 10 MB size cap, `%PDF-` magic-byte verification, untrusted-document prompt hardening, shared `parseStudy()` output validation, and per-IP sliding-window rate limiting (`429` + `Retry-After`).
+- **Security controls:** Strict CORS origin allowlist (`ALLOWED_ORIGINS`), security headers (`nosniff`, `DENY`, `no-store`, `CSP: default-src 'none'`), 4 MB size cap, `%PDF-` magic-byte verification, untrusted-document prompt hardening, shared `parseStudy()` output validation, and per-IP sliding-window rate limiting (`429` + `Retry-After`).
 - **Setup required before deploying (not yet deployed):**
   1. Deploy `worker/` with Wrangler on Cloudflare Workers free tier (only after explicit approval).
   2. Set `GEMINI_API_KEY` via `wrangler secret put GEMINI_API_KEY` (never commit secrets).
@@ -63,3 +63,10 @@ npm run build
 - `docs/scope.md` — product scope, goals, non-goals, and open questions
 - `ROADMAP.md` — milestone tracker aligned with Plane IDs
 - `AGENTS.md` — architecture and contributor rules
+
+
+### AI Extraction Privacy & Pre-Deployment Security
+
+- **Privacy:** Kit Forecast does not store uploaded files or extracted content. Uploaded PDFs (max **4 MB**) are sent to Google Gemini (`gemini-3.5-flash-lite`) for extraction. On Gemini's free tier, Google may use submitted content to improve its products and human reviewers may read it ([Gemini API Terms](https://ai.google.dev/gemini-api/terms)). Upload only synthetic or non-confidential documents. Cloudflare Workers Traces capture HTTP request/response metadata only (never request/response bodies).
+- **Fail-closed defaults:** `POST /api/extract-study` rejects missing/disallowed `Origin` headers (`403`) and requires authentication (`REQUIRE_CF_ACCESS=true` or `EXTRACT_AUTH_TOKEN`, returning `401`/`503` if unconfigured; set `AUTH_MODE=none` only for local development).
+- **Before deploying live:** Configure Cloudflare Access in front of the site and Worker, disable `workers.dev` and preview URLs, bind a Cloudflare `RATE_LIMITER` namespace, verify Gemini AI Studio quotas, and add Turnstile + a global daily cap if ever opened publicly.

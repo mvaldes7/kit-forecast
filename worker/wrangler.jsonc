@@ -3,6 +3,9 @@
   "name": "kit-forecast-extractor",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-27",
+  "compatibility_flags": ["nodejs_compat"],
+  // Cloudflare Workers Traces capture HTTP metadata/timing only (not request/response bodies);
+  // our Worker code never logs uploaded PDF bytes, filenames, or extracted study content.
   "observability": {
     "enabled": true,
     "traces": {
@@ -10,9 +13,15 @@
     }
   },
   "vars": {
-    "GEMINI_MODEL": "gemini-2.5-flash",
-    "ALLOWED_ORIGINS": "http://localhost:5173,http://127.0.0.1:4173"
+    "GEMINI_MODEL": "gemini-3.5-flash-lite",
+    "ALLOWED_ORIGINS": "http://localhost:5173,http://127.0.0.1:4173",
+    "AUTH_MODE": "access_or_token",
+    "REQUIRE_CF_ACCESS": "false"
   }
   // Secrets (never commit — set via `wrangler secret put` only after approval):
   // - GEMINI_API_KEY
+  // - EXTRACT_AUTH_TOKEN (optional shared secret if not using Cloudflare Access)
+  // Recommended before any public deployment:
+  // - Bind a Cloudflare Rate Limiting namespace as RATE_LIMITER
+  // - Put Cloudflare Access in front of the site & API and disable workers.dev / preview URLs
 }
