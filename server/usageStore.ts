@@ -26,10 +26,15 @@ export interface UsageReserveInput {
   ipDailyCap: number;
 }
 
+export interface SetBillingPausedOptions {
+  /** Absolute epoch ms deadline (from the same clock as nowMs) to stay inside the function time limit. */
+  deadlineMs?: number;
+}
+
 export interface UsageStore {
   reserve(input: UsageReserveInput): Promise<UsageReserveResult>;
   /** Returns true when the pause was persisted to the shared store, false otherwise. */
-  setBillingPaused(reason: string): Promise<boolean>;
+  setBillingPaused(reason: string, options?: SetBillingPausedOptions): Promise<boolean>;
 }
 
 const LA_DATE_PARTS_FORMATTER = new Intl.DateTimeFormat("en-US", {
@@ -111,6 +116,8 @@ export interface NeonUsageStoreOptions {
   pauseRetryDelaysMs?: number[];
   /** Injectable query runner for deterministic unit tests. */
   queryImpl?: NeonQueryRunner;
+  /** Optional clock (epoch ms) for deterministic deadline budget tests. */
+  nowMs?: () => number;
   /** Optional logger for non-sensitive operational warnings (never logs secrets or user data). */
   logError?: (message: string) => void;
 }
@@ -124,11 +131,13 @@ export class NeonUsageStore implements UsageStore {
   private readonly queryRunner: NeonQueryRunner;
   private readonly timeoutMs: number;
   private readonly pauseRetryDelaysMs: number[];
+  private readonly nowMs: () => number;
   private readonly logError: (message: string) => void;
 
   constructor(options: NeonUsageStoreOptions) {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_NEON_TIMEOUT_MS;
     this.pauseRetryDelaysMs = options.pauseRetryDelaysMs ?? [250, 750];
+    this.nowMs = options.nowMs ?? (() => Date.now());
     this.logError = options.logError ?? ((msg) => console.error(msg));
 
     if (options.queryImpl) {
@@ -144,10 +153,14 @@ export class NeonUsageStore implements UsageStore {
 
   private async runQuery(
     query: string,
-    params: unknown[]
+    params: unknown[],
+    timeoutMs: number = this.timeoutMs
   ): Promise<{ ok: true; rows: Record<string, unknown>[] } | { ok: false }> {
+    if (timeoutMs <= 0) {
+      return { ok: false };
+    }
     try {
-      const signal = AbortSignal.timeout(this.timeoutMs);
+      const signal = AbortSignal.timeout(timeoutMs);
       const rows = await this.queryRunner(query, params, signal);
       if (!Array.isArray(rows)) {
         return { ok: false };
@@ -185,17 +198,32 @@ export class NeonUsageStore implements UsageStore {
     return { ok: false, reason: "store_unavailable" };
   }
 
-  async setBillingPaused(reason: string): Promise<boolean> {
+  async setBillingPaused(reason: string, options?: SetBillingPausedOptions): Promise<boolean> {
     const safeReason = reason.slice(0, 120);
     const totalAttempts = 1 + this.pauseRetryDelaysMs.length;
+    const deadlineMs = options?.deadlineMs;
+
     for (let attempt = 0; attempt < totalAttempts; attempt++) {
-      const res = await this.runQuery(SET_BILLING_PAUSED_SQL, [safeReason]);
+      const remainingMs =
+        deadlineMs !== undefined ? deadlineMs - this.nowMs() : this.timeoutMs;
+      if (remainingMs <= 0) {
+        break;
+      }
+
+      const attemptTimeoutMs = Math.min(this.timeoutMs, remainingMs);
+      const res = await this.runQuery(SET_BILLING_PAUSED_SQL, [safeReason], attemptTimeoutMs);
       if (res.ok && res.rows.length >= 1 && res.rows[0]?.paused === true) {
         return true;
       }
+
       const delayMs = this.pauseRetryDelaysMs[attempt];
-      if (delayMs !== undefined && delayMs > 0) {
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      if (delayMs !== undefined) {
+        if (deadlineMs !== undefined && deadlineMs - this.nowMs() <= delayMs) {
+          break;
+        }
+        if (delayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+        }
       }
     }
     this.logError(

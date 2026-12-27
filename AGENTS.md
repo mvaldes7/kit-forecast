@@ -31,7 +31,7 @@
 
 ## AI extraction guardrails
 
-- `server/usageStore.ts` enforces persistent daily Gemini limits via Neon Postgres over HTTPS (`@neondatabase/serverless`, dedicated `KIT_FORECAST_DB_URL` for a separate Neon Free project, 12 s cold-wake timeout) calling locked `SECURITY DEFINER` RPCs from `db/migrations/202612270001_extract_usage_limits.sql` (100 global calls / `America/Los_Angeles` day, 15 per-IP calls / `America/Los_Angeles` day with daily-rotated salted SHA-256 IP hashes and 48-hour row cleanup; never store raw IPs).
+- `server/usageStore.ts` enforces persistent daily Gemini limits via Neon Postgres over HTTPS (`@neondatabase/serverless`, dedicated `KIT_FORECAST_DB_URL` for a separate Neon Free project, 12 s cold-wake timeout) calling locked `SECURITY DEFINER` RPCs from `db/migrations/202612270001_extract_usage_limits.sql` (100 global calls / `America/Los_Angeles` day, 15 per-IP calls / `America/Los_Angeles` day with daily-rotated salted SHA-256 IP hashes; rows older than 48 hours are deleted on the next extraction request; never store raw IPs).
 - `/api/extract-study` fails closed (`503`) if Neon Postgres is unconfigured or unavailable, counts every call sent to Gemini (including failed ones), sets `maxOutputTokens: 8192` (returning `422` on `MAX_TOKENS` truncation), pauses persistently in `public.extract_billing_pause` on billing/paid-tier signals with retries/logging (no retries or paid-model fallback), and supports `EXTRACTION_DISABLED=true` as a server-side kill switch (requires a redeploy on Vercel; insert row `id = 1` in `public.extract_billing_pause` for an immediate no-redeploy pause).
 
 ## Local verification

@@ -3,7 +3,7 @@ import extractStudyFunction from "../../api/extract-study";
 import { MAX_PDF_UPLOAD_BYTES, normalizeExtractionPayload } from "../../src/study/extraction";
 import { buildMockLabManualExtraction } from "../../src/study/fictionalExtractionDemo";
 import fictionalStudy from "../../src/study/fictionalStudy.json";
-import { getTrustedClientIp, handleExtractRequest, type ServerEnv } from "../extractHandler";
+import { getTrustedClientIp, handleExtractRequest, MAX_REQUEST_BUDGET_MS, type ServerEnv } from "../extractHandler";
 import { DEFAULT_MAX_OUTPUT_TOKENS, EXTRACTION_SYSTEM_PROMPT } from "../gemini";
 import { InMemoryRateLimiter } from "../rateLimit";
 import { GLOBAL_DAILY_GEMINI_CAP, InMemoryUsageStore, PER_IP_DAILY_GEMINI_CAP, type UsageStore } from "../usageStore";
@@ -1016,5 +1016,45 @@ describe("Persistent daily usage limits, output token cap, paid-tier pause, and 
     expect(rResumeA.status).toBe(200);
     expect(rResumeB.status).toBe(200);
     expect(geminiCalls).toBe(3);
+  });
+
+  it("passes the whole-request deadline budget to setBillingPaused so retries stay inside the 60s function limit", async () => {
+    const startMs = 5_000_000;
+    let fakeClock = startMs;
+    let seenDeadlineMs: number | undefined;
+    const inner = new InMemoryUsageStore();
+    const budgetSpyStore: UsageStore = {
+      reserve: async (input) => {
+        fakeClock += 10_000; // Simulate 10 s Neon cold-wake
+        return inner.reserve(input);
+      },
+      setBillingPaused: async (reason, options) => {
+        seenDeadlineMs = options?.deadlineMs;
+        return inner.setBillingPaused(reason);
+      },
+    };
+
+    const res = await handleExtractRequest(
+      makePdfRequest(FICTIONAL_PDF_BYTES, { vercelIp: "198.51.100.80" }),
+      VERCEL_PROTECTED_ENV,
+      {
+        fetchImpl: async () => {
+          fakeClock += 24_000; // Simulate 24 s Gemini call before 402
+          return new Response(JSON.stringify({ error: { code: 402, status: "PAYMENT_REQUIRED" } }), {
+            status: 402,
+          });
+        },
+        rateLimiter: new InMemoryRateLimiter({ maxRequests: 10, windowMs: 60_000 }),
+        usageStore: budgetSpyStore,
+        billingState: { pendingPauseReason: null },
+        now: () => Date.parse("2026-12-27T18:00:00Z"),
+        monotonicNow: () => fakeClock,
+      }
+    );
+
+    expect(res.status).toBe(503);
+    expect(seenDeadlineMs).toBe(startMs + MAX_REQUEST_BUDGET_MS);
+    // Remaining budget when setBillingPaused starts is 50s - 34s = 16s (< 60s function limit)
+    expect((seenDeadlineMs ?? 0) - fakeClock).toBe(16_000);
   });
 });

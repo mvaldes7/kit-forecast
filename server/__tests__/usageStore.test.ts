@@ -171,6 +171,52 @@ describe("NeonUsageStore", () => {
     expect(logged[0]).toContain("failed to persist Gemini billing pause to Neon Postgres");
   });
 
+  it("stops retrying setBillingPaused before exceeding the request deadline budget", async () => {
+    let fakeNow = 1_000_000;
+    let attempts = 0;
+    const logged: string[] = [];
+
+    const store = new NeonUsageStore({
+      databaseUrl: MOCK_DB_URL,
+      timeoutMs: 12_000,
+      pauseRetryDelaysMs: [250, 750],
+      nowMs: () => fakeNow,
+      logError: (msg) => logged.push(msg),
+      queryImpl: async () => {
+        attempts += 1;
+        // Simulate a 10 s timeout on the first attempt that exhausts the remaining budget
+        fakeNow += 10_000;
+        throw new Error("timeout");
+      },
+    });
+
+    // Only 8 s left in the whole-request deadline -> 1 attempt runs, then loop stops without retrying
+    const saved = await store.setBillingPaused("paid_tier_signal:2026-12-27", {
+      deadlineMs: fakeNow + 8_000,
+    });
+    expect(saved).toBe(false);
+    expect(attempts).toBe(1);
+    expect(logged).toHaveLength(1);
+
+    // If deadline is already exhausted (0 ms remaining), zero DB attempts run and it fails closed cleanly
+    let zeroAttempts = 0;
+    const exhaustedStore = new NeonUsageStore({
+      databaseUrl: MOCK_DB_URL,
+      nowMs: () => fakeNow,
+      logError: () => {},
+      queryImpl: async () => {
+        zeroAttempts += 1;
+        return [{ paused: true }];
+      },
+    });
+    expect(
+      await exhaustedStore.setBillingPaused("paid_tier_signal:2026-12-27", {
+        deadlineMs: fakeNow,
+      })
+    ).toBe(false);
+    expect(zeroAttempts).toBe(0);
+  });
+
   it("validates Neon Postgres URLs and returns null when missing or invalid", () => {
     expect(isValidNeonDatabaseUrl("")).toBe(false);
     expect(isValidNeonDatabaseUrl("https://example.upstash.io")).toBe(false);

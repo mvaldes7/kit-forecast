@@ -68,9 +68,13 @@ export interface HandlerDeps {
   usageStore?: UsageStore;
   billingState?: BillingPauseState;
   now?: () => number;
+  /** Optional clock (epoch ms) for whole-request deadline accounting in tests. */
+  monotonicNow?: () => number;
 }
 
 const DEFAULT_MODEL = "gemini-3.5-flash-lite";
+/** Whole-request time budget (50 s) leaving a 10 s safety margin inside Vercel's 60 s function limit. */
+export const MAX_REQUEST_BUDGET_MS = 50_000;
 // 4 MB PDF cap + 64 KB multipart overhead fits safely inside Vercel's 4.5 MB request body limit
 const MAX_MULTIPART_BODY_BYTES = MAX_PDF_UPLOAD_BYTES + 65_536;
 
@@ -273,6 +277,8 @@ export async function handleExtractRequest(
   env: ServerEnv,
   deps: HandlerDeps = {}
 ): Promise<Response> {
+  const clock = deps.monotonicNow ?? (() => Date.now());
+  const requestDeadlineMs = clock() + MAX_REQUEST_BUDGET_MS;
   const origin = request.headers.get("origin");
   const allowedOrigins = parseAllowedOrigins(env.ALLOWED_ORIGINS);
   const corsHeaders = buildCorsHeaders(origin, allowedOrigins);
@@ -455,7 +461,9 @@ export async function handleExtractRequest(
   const billingState = deps.billingState ?? DEFAULT_BILLING_STATE;
   if (billingState.pendingPauseReason !== null) {
     try {
-      const persisted = await usageStore.setBillingPaused(billingState.pendingPauseReason);
+      const persisted = await usageStore.setBillingPaused(billingState.pendingPauseReason, {
+        deadlineMs: requestDeadlineMs,
+      });
       if (persisted) {
         billingState.pendingPauseReason = null;
       }
@@ -557,7 +565,9 @@ export async function handleExtractRequest(
       const pauseReason = `paid_tier_signal:${day}`;
       let persisted = false;
       try {
-        persisted = await usageStore.setBillingPaused(pauseReason);
+        persisted = await usageStore.setBillingPaused(pauseReason, {
+          deadlineMs: requestDeadlineMs,
+        });
       } catch {
         persisted = false;
       }

@@ -54,7 +54,7 @@ create table public.extract_usage_global (
 );
 
 comment on table public.extract_usage_global is
-  'Global daily Gemini extraction calls per America/Los_Angeles calendar day (hard cap: 100). Cleaned up after 48 hours.';
+  'Global daily Gemini extraction calls per America/Los_Angeles calendar day (hard cap: 100). Rows older than 48 hours are deleted on the next extraction request (old rows remain while idle).';
 
 create table public.extract_usage_ip (
   day         date        not null,
@@ -67,7 +67,7 @@ create table public.extract_usage_ip (
 );
 
 comment on table public.extract_usage_ip is
-  'Per-IP daily Gemini extraction calls per America/Los_Angeles calendar day (cap: 15). Stores daily-rotated salted SHA-256 IP hashes only (never raw IPs). Cleaned up after 48 hours.';
+  'Per-IP daily Gemini extraction calls per America/Los_Angeles calendar day (cap: 15). Stores daily-rotated salted SHA-256 IP hashes only (never raw IPs). Rows older than 48 hours are deleted on the next extraction request (old rows remain while idle).';
 
 create index extract_usage_ip_updated_at_idx on public.extract_usage_ip (updated_at);
 create index extract_usage_global_updated_at_idx on public.extract_usage_global (updated_at);
