@@ -4,30 +4,30 @@ import { pathToFileURL } from "node:url";
 import path from "node:path";
 
 const outDir = path.resolve(".tmp-api-verify");
+rmSync(outDir, { recursive: true, force: true });
 
 try {
-  rmSync(outDir, { recursive: true, force: true });
   execFileSync(
-    process.platform === "win32" ? "npx.cmd" : "npx",
-    ["tsc", "-p", "tsconfig.api.json"],
+    path.resolve("node_modules/.bin/tsc"),
+    ["-p", "tsconfig.api.json"],
     { stdio: "inherit" }
   );
 
-  // Load the unbundled NodeNext ESM compiled output directly in Node (matching @vercel/node)
-  const compiledEntry = pathToFileURL(path.join(outDir, "api", "extract-study.js")).href;
-  const mod = await import(compiledEntry);
-  if (typeof mod.default?.fetch !== "function") {
-    throw new Error("Compiled api/extract-study.js did not export default.fetch(request)");
+  const entryUrl = pathToFileURL(path.join(outDir, "api/extract-study.js")).href;
+  const mod = await import(entryUrl);
+  if (typeof mod?.default?.fetch !== "function") {
+    throw new Error("Compiled api/extract-study.js does not export default.fetch()");
   }
 
   const prevOrigins = process.env.ALLOWED_ORIGINS;
   const prevProtection = process.env.VERCEL_AUTH_PROTECTION_ENABLED;
   const prevToken = process.env.EXTRACT_AUTH_TOKEN;
-
+  const prevDisabled = process.env.EXTRACTION_DISABLED;
   try {
     delete process.env.ALLOWED_ORIGINS;
     delete process.env.VERCEL_AUTH_PROTECTION_ENABLED;
     delete process.env.EXTRACT_AUTH_TOKEN;
+    delete process.env.EXTRACTION_DISABLED;
 
     const r403 = await mod.default.fetch(
       new Request("https://kit-forecast.vercel.app/api/extract-study", {
@@ -49,7 +49,19 @@ try {
     if (r503.status !== 503) {
       throw new Error(`Expected 503 when protection flag is unset, got ${r503.status}`);
     }
-    console.log("Verified unbundled NodeNext ESM api/extract-study.js loads and fails closed (403, 503).");
+
+    process.env.EXTRACTION_DISABLED = "true";
+    const rDisabled = await mod.default.fetch(
+      new Request("https://kit-forecast.vercel.app/api/extract-study", {
+        method: "POST",
+        headers: { origin: "https://kit-forecast.vercel.app" },
+      })
+    );
+    if (rDisabled.status !== 503) {
+      throw new Error(`Expected 503 when EXTRACTION_DISABLED=true, got ${rDisabled.status}`);
+    }
+
+    console.log("Verified unbundled NodeNext ESM api/extract-study.js loads and fails closed (403, 503, disabled 503).");
   } finally {
     if (prevOrigins === undefined) delete process.env.ALLOWED_ORIGINS;
     else process.env.ALLOWED_ORIGINS = prevOrigins;
@@ -57,6 +69,8 @@ try {
     else process.env.VERCEL_AUTH_PROTECTION_ENABLED = prevProtection;
     if (prevToken === undefined) delete process.env.EXTRACT_AUTH_TOKEN;
     else process.env.EXTRACT_AUTH_TOKEN = prevToken;
+    if (prevDisabled === undefined) delete process.env.EXTRACTION_DISABLED;
+    else process.env.EXTRACTION_DISABLED = prevDisabled;
   }
 } finally {
   rmSync(outDir, { recursive: true, force: true });

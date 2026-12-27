@@ -1,7 +1,12 @@
+export const DEFAULT_MAX_OUTPUT_TOKENS = 8192;
+export const MIN_MAX_OUTPUT_TOKENS = 1024;
+export const MAX_ALLOWED_OUTPUT_TOKENS = 16384;
+
 export interface GeminiExtractOptions {
   apiKey: string;
   model: string;
   pdfBytes: Uint8Array;
+  maxOutputTokens?: number;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -16,6 +21,39 @@ export class GeminiUpstreamError extends Error {
     this.status = status;
   }
 }
+
+/** Free-tier quota / rate-limit error (HTTP 429 or RESOURCE_EXHAUSTED). */
+export class GeminiQuotaError extends GeminiUpstreamError {
+  constructor(status: number, message: string) {
+    super(status, message);
+    this.name = "GeminiQuotaError";
+  }
+}
+
+/**
+ * Any sign that the request requires billing or a paid tier: stop immediately,
+ * pause extraction, never retry or fall back to another model.
+ */
+export class GeminiBillingError extends GeminiUpstreamError {
+  constructor(status: number, message: string) {
+    super(status, message);
+    this.name = "GeminiBillingError";
+  }
+}
+
+/** Model stopped because the response hit maxOutputTokens (finishReason === "MAX_TOKENS"). */
+export class GeminiTruncatedError extends GeminiUpstreamError {
+  constructor(message = "Upstream extraction output exceeded the maxOutputTokens limit.") {
+    super(422, message);
+    this.name = "GeminiTruncatedError";
+  }
+}
+
+// Real billing signals only (aligned with Well-Read REV-016).
+// Free-tier 429 / RESOURCE_EXHAUSTED responses often mention "check your plan and billing details":
+// those are temporary quota errors, not a paid-tier billing stop.
+export const BILLING_SIGNAL_RE =
+  /billing (?:is )?(?:not enabled|disabled|required|account)|enable billing|requires billing|payment required|paid tier only|available on the paid tier|upgrade to (?:a )?paid|prepay|credits? (?:exhausted|depleted)/i;
 
 export const EXTRACTION_SYSTEM_PROMPT = [
   "You are a clinical trial lab-manual data extractor for Kit Forecast.",
@@ -74,6 +112,58 @@ export function encodeBytesToBase64(bytes: Uint8Array): string {
   return btoa(chunks.join(""));
 }
 
+/**
+ * Clamps an optional maxOutputTokens override into [MIN_MAX_OUTPUT_TOKENS, MAX_ALLOWED_OUTPUT_TOKENS].
+ */
+export function resolveMaxOutputTokens(raw?: number | string): number {
+  if (raw === undefined || raw === "") return DEFAULT_MAX_OUTPUT_TOKENS;
+  const parsed = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isInteger(parsed)) return DEFAULT_MAX_OUTPUT_TOKENS;
+  return Math.min(MAX_ALLOWED_OUTPUT_TOKENS, Math.max(MIN_MAX_OUTPUT_TOKENS, parsed));
+}
+
+async function classifyUpstreamError(response: Response): Promise<GeminiUpstreamError> {
+  let apiStatus = "";
+  let apiMessage = "";
+  let detailsText = "";
+
+  try {
+    const body = (await response.json()) as {
+      error?: { status?: unknown; message?: unknown; details?: unknown };
+    };
+    if (typeof body?.error?.status === "string") apiStatus = body.error.status;
+    if (typeof body?.error?.message === "string") apiMessage = body.error.message;
+    if (body?.error?.details !== undefined) {
+      detailsText = JSON.stringify(body.error.details);
+    }
+  } catch {
+    // Non-JSON upstream error body; fall through to HTTP status classification.
+  }
+
+  const isQuota = response.status === 429 || apiStatus === "RESOURCE_EXHAUSTED";
+  const isBilling =
+    response.status === 402 ||
+    apiStatus === "PAYMENT_REQUIRED" ||
+    (!isQuota && (BILLING_SIGNAL_RE.test(apiMessage) || BILLING_SIGNAL_RE.test(detailsText)));
+
+  if (isBilling) {
+    return new GeminiBillingError(
+      response.status,
+      "Upstream extraction service signaled a billing or paid-tier requirement."
+    );
+  }
+  if (isQuota) {
+    return new GeminiQuotaError(
+      response.status,
+      "Upstream extraction service free-tier quota exhausted."
+    );
+  }
+  return new GeminiUpstreamError(
+    response.status,
+    `Upstream extraction service returned HTTP ${response.status}.`
+  );
+}
+
 export async function callGeminiPdfExtraction(
   options: GeminiExtractOptions
 ): Promise<unknown> {
@@ -81,6 +171,7 @@ export async function callGeminiPdfExtraction(
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     options.model
   )}:generateContent`;
+  const maxOutputTokens = resolveMaxOutputTokens(options.maxOutputTokens);
 
   const body = {
     systemInstruction: {
@@ -105,9 +196,11 @@ export async function callGeminiPdfExtraction(
     generationConfig: {
       temperature: 0.1,
       responseMimeType: "application/json",
+      maxOutputTokens,
     },
   };
 
+  // Single call only: never retry or fall back to another (potentially paid) model.
   const response = await fetchFn(endpoint, {
     method: "POST",
     headers: {
@@ -121,19 +214,22 @@ export async function callGeminiPdfExtraction(
   });
 
   if (!response.ok) {
-    throw new GeminiUpstreamError(
-      response.status,
-      `Upstream extraction service returned HTTP ${response.status}.`
-    );
+    throw await classifyUpstreamError(response);
   }
 
   const envelope = (await response.json()) as {
     candidates?: Array<{
+      finishReason?: string;
       content?: { parts?: Array<{ text?: string }> };
     }>;
   };
 
-  const rawText = envelope.candidates?.[0]?.content?.parts?.[0]?.text;
+  const candidate = envelope.candidates?.[0];
+  if (candidate?.finishReason === "MAX_TOKENS") {
+    throw new GeminiTruncatedError();
+  }
+
+  const rawText = candidate?.content?.parts?.[0]?.text;
   if (typeof rawText !== "string" || rawText.trim().length === 0) {
     throw new GeminiUpstreamError(502, "Upstream extraction service returned an empty response.");
   }
@@ -144,5 +240,9 @@ export async function callGeminiPdfExtraction(
     .replace(/^```\s*/i, "")
     .replace(/\s*```$/, "");
 
-  return JSON.parse(cleaned);
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    throw new GeminiUpstreamError(502, "Upstream extraction service returned malformed JSON.");
+  }
 }
