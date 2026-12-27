@@ -97,6 +97,10 @@ export function App() {
   }, [isPlaying, totalWeeks]);
 
   const handlePlayToggle = useCallback(() => {
+    if (totalWeeks <= 1) {
+      setIsPlaying(false);
+      return;
+    }
     setIsPlaying((prev) => {
       if (!prev && clampedWeekIndex >= totalWeeks - 1) {
         setCurrentWeekIndex(0);
@@ -198,7 +202,7 @@ export function App() {
                 selectedDestinationId={selectedDestinationId}
               />
 
-              <DestinationTable study={study} simulation={simulation} />
+              <DestinationTable study={study} simulation={simulation} totalWeeks={forecastResult.totalWeeks} />
             </>
           ) : null}
         </main>

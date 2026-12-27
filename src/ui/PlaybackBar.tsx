@@ -21,6 +21,7 @@ export function PlaybackBar({
   onToggleCumulative,
 }: PlaybackBarProps) {
   const maxIdx = Math.max(0, weekly.length - 1);
+  const canPlay = weekly.length > 1;
   const current = weekly[currentWeekIndex] ?? weekly[0];
 
   return (
@@ -29,8 +30,16 @@ export function PlaybackBar({
         <button
           type="button"
           className="btn btn-primary playback-play-btn"
+          disabled={!canPlay}
           onClick={onPlayToggle}
-          aria-label={isPlaying ? "Pause playback" : "Play timeline"}
+          aria-label={
+            !canPlay
+              ? "Play timeline unavailable for a single-week study"
+              : isPlaying
+                ? "Pause playback"
+                : "Play timeline"
+          }
+          title={!canPlay ? "Playback requires at least 2 weeks" : undefined}
         >
           <span className="icon-inline" aria-hidden="true">
             {isPlaying ? (
@@ -87,6 +96,7 @@ export function PlaybackBar({
           min={0}
           max={maxIdx}
           step={1}
+          disabled={!canPlay}
           value={currentWeekIndex}
           onChange={(e) => onSelectWeek(Number(e.target.value))}
           className="scrubber-range"

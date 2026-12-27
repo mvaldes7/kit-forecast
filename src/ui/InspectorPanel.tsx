@@ -31,29 +31,48 @@ export function InspectorPanel({
     [study.destinations]
   );
 
-  const weekTubes = useMemo(() => {
+  // Primary tubes in selected week matching optional destination filter (before lossesOnly)
+  const weekTubesForDestination = useMemo(() => {
     return trace.tubes.filter((t) => {
       if (t.weekIndex !== currentWeekIndex) return false;
       if (selectedDestinationId) {
-        const hitsDest = t.childItems.some((c) => c.destinationId === selectedDestinationId);
-        if (!hitsDest) return false;
+        return t.childItems.some((c) => c.destinationId === selectedDestinationId);
       }
-      if (lossesOnly && t.status === "usable") return false;
       return true;
     });
-  }, [trace.tubes, currentWeekIndex, selectedDestinationId, lossesOnly]);
+  }, [trace.tubes, currentWeekIndex, selectedDestinationId]);
 
+  const weekTubes = useMemo(() => {
+    if (!lossesOnly) return weekTubesForDestination;
+    return weekTubesForDestination.filter((t) => t.status !== "usable");
+  }, [weekTubesForDestination, lossesOnly]);
+
+  // Include both outbound/direct shipments to selectedDestinationId AND inbound shipments carrying tubes for it
   const weekShipments = useMemo(() => {
+    const relevantInboundIds = selectedDestinationId
+      ? new Set(weekTubesForDestination.map((t) => t.inboundShipmentId))
+      : null;
+
     return trace.shipments.filter((s) => {
       if (s.weekIndex !== currentWeekIndex) return false;
       if (s.dispatchedItems === 0) return false;
-      if (selectedDestinationId && s.destinationId !== selectedDestinationId) {
-        return false;
+      if (selectedDestinationId) {
+        const matchesDirectOrOutbound = s.destinationId === selectedDestinationId;
+        const matchesInbound = relevantInboundIds?.has(s.id) ?? false;
+        if (!matchesDirectOrOutbound && !matchesInbound) {
+          return false;
+        }
       }
       if (lossesOnly && !s.lostInTransit) return false;
       return true;
     });
-  }, [trace.shipments, currentWeekIndex, selectedDestinationId, lossesOnly]);
+  }, [
+    trace.shipments,
+    currentWeekIndex,
+    selectedDestinationId,
+    weekTubesForDestination,
+    lossesOnly,
+  ]);
 
   const activeTube: TracedPrimaryTube | null =
     weekTubes.find((t) => t.id === selectedTubeId) ?? weekTubes[0] ?? null;
@@ -71,7 +90,7 @@ export function InspectorPanel({
           <p className="card-subtitle">
             Week {currentWeekIndex + 1} · Representative run #{trace.iterationIndex + 1}
             {selectedDestinationId
-              ? ` · Filtered to ${destNameMap.get(selectedDestinationId) ?? selectedDestinationId}`
+              ? ` · Filtered to ${destNameMap.get(selectedDestinationId) ?? selectedDestinationId} (includes inbound shipments)`
               : ""}
           </p>
         </div>
@@ -143,7 +162,9 @@ export function InspectorPanel({
                           ? "Usable"
                           : tube.status === "partial_aliquot_loss"
                             ? "Partial loss"
-                            : "Lost pre-split"}
+                            : tube.routingMode === "direct"
+                              ? "Lost (direct)"
+                              : "Lost pre-split"}
                       </span>
                     </div>
                     <div className="inspector-row-sub">
@@ -181,7 +202,9 @@ export function InspectorPanel({
                       ? "All downstream usable"
                       : activeTube.status === "partial_aliquot_loss"
                         ? "Post-split aliquot loss"
-                        : "Pre-split cascade loss"}
+                        : activeTube.routingMode === "direct"
+                          ? "Direct whole-tube loss"
+                          : "Pre-split cascade loss"}
                   </span>
                 </div>
 
@@ -212,9 +235,13 @@ export function InspectorPanel({
 
                 {activeTube.preSplitLossStage ? (
                   <div className="loss-callout" role="note">
-                    <strong>Pre-split failure:</strong> {LOSS_STAGE_LABELS[activeTube.preSplitLossStage]}. Because this occurred before aliquoting, all{" "}
-                    {activeTube.childItems.length} downstream destination item
-                    {activeTube.childItems.length === 1 ? "" : "s"} failed.
+                    <strong>
+                      {activeTube.routingMode === "direct" ? "Direct tube failure:" : "Pre-split failure:"}
+                    </strong>{" "}
+                    {LOSS_STAGE_LABELS[activeTube.preSplitLossStage]}.
+                    {activeTube.routingMode === "split"
+                      ? ` Because this occurred before aliquoting, all ${activeTube.childItems.length} downstream aliquots failed.`
+                      : " This whole tube was routed directly without splitting."}
                   </div>
                 ) : null}
 
@@ -239,7 +266,9 @@ export function InspectorPanel({
                             {child.status === "usable"
                               ? "Usable"
                               : child.status === "lost_pre_split_cascade"
-                                ? "Cascade loss"
+                                ? activeTube.routingMode === "direct"
+                                  ? "Lost"
+                                  : "Cascade loss"
                                 : "Post-split loss"}
                           </span>
                         </div>

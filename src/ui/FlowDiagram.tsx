@@ -28,9 +28,13 @@ export function FlowDiagram({
     let plannedTubes = 0;
     let collectedTubes = 0;
     let preSplitLostTubes = 0;
+    let preSplitSplitTubesLost = 0;
+    let preSplitDirectTubesLost = 0;
     let inboundShipments = 0;
     let inboundLost = 0;
     let aliquotsCreated = 0;
+    let directUsableTotal = 0;
+    let splitTubesEnteringCentral = 0;
     let outboundShipments = 0;
     let outboundLost = 0;
     let preSplitCascadeItems = 0;
@@ -38,9 +42,13 @@ export function FlowDiagram({
     let usableItems = 0;
 
     const usableByDest: Record<string, number> = {};
+    const directUsableByDest: Record<string, number> = {};
+    const aliquotUsableByDest: Record<string, number> = {};
     const lostByDest: Record<string, number> = {};
     for (const d of study.destinations) {
       usableByDest[d.id] = 0;
+      directUsableByDest[d.id] = 0;
+      aliquotUsableByDest[d.id] = 0;
       lostByDest[d.id] = 0;
     }
 
@@ -64,34 +72,83 @@ export function FlowDiagram({
       }
     }
 
+    // Separate direct whole-tube counts vs split-tube counts directly from traced tubes
+    for (const tube of trace.tubes) {
+      if (tube.weekIndex < startIdx || tube.weekIndex > endIdx) continue;
+      if (tube.routingMode === "direct") {
+        if (tube.status === "lost_pre_split") {
+          preSplitDirectTubesLost++;
+        } else {
+          directUsableTotal++;
+          const destId = tube.childItems[0]?.destinationId;
+          if (destId && destId in directUsableByDest) {
+            directUsableByDest[destId]++;
+          }
+        }
+      } else {
+        if (tube.status === "lost_pre_split") {
+          preSplitSplitTubesLost++;
+        } else {
+          splitTubesEnteringCentral++;
+          for (const child of tube.childItems) {
+            if (child.status === "usable" && child.destinationId in aliquotUsableByDest) {
+              aliquotUsableByDest[child.destinationId]++;
+            }
+          }
+        }
+      }
+    }
+
     return {
       plannedTubes,
       collectedTubes,
       preSplitLostTubes,
+      preSplitSplitTubesLost,
+      preSplitDirectTubesLost,
       inboundShipments,
       inboundLost,
       aliquotsCreated,
+      directUsableTotal,
+      splitTubesEnteringCentral,
       outboundShipments,
       outboundLost,
       preSplitCascadeItems,
       postSplitLostItems,
       usableItems,
       usableByDest,
+      directUsableByDest,
+      aliquotUsableByDest,
       lostByDest,
     };
-  }, [study.destinations, trace.weeklySummary, currentWeekIndex, cumulativeMode]);
+  }, [study.destinations, trace.weeklySummary, trace.tubes, currentWeekIndex, cumulativeMode]);
 
   const destCount = study.destinations.length;
-  const svgHeight = Math.max(336, destCount * 66 + 86);
-  const midY = 122;
+  const boxH = 58; // >= 44px rendered height even when scaled inside mobile scroll container
+  const gap = 12;
+  const totalDestH = destCount * boxH + (destCount - 1) * gap;
+  const svgHeight = Math.max(366, totalDestH + 88);
+  const midY = 166;
+  const bypassY = 44;
+  const destStartY = Math.max(36, (svgHeight - totalDestH) / 2);
 
   const scaleStroke = (val: number, maxVal: number) => {
     if (val <= 0) return 2;
     const ratio = maxVal > 0 ? val / maxVal : 0;
-    return Math.max(3, Math.min(20, Math.round(3 + ratio * 17)));
+    return Math.max(3, Math.min(18, Math.round(3 + ratio * 15)));
   };
 
-  const maxFlow = Math.max(1, stats.plannedTubes, stats.usableItems + stats.preSplitCascadeItems + stats.postSplitLostItems);
+  const maxFlow = Math.max(
+    1,
+    stats.plannedTubes,
+    stats.usableItems + stats.preSplitCascadeItems + stats.postSplitLostItems
+  );
+
+  const lossBranchSubtext =
+    stats.preSplitSplitTubesLost > 0 && stats.preSplitDirectTubesLost > 0
+      ? `${formatInt(stats.preSplitSplitTubesLost)} split (cascade) · ${formatInt(stats.preSplitDirectTubesLost)} direct`
+      : stats.preSplitSplitTubesLost > 0
+        ? `Cascades to ${formatInt(stats.preSplitCascadeItems)} downstream items`
+        : `${formatInt(stats.preSplitDirectTubesLost)} direct whole tubes (no split)`;
 
   return (
     <section className="card" aria-labelledby="flow-heading">
@@ -117,14 +174,18 @@ export function FlowDiagram({
         ) : null}
       </div>
 
+      <p className="mobile-scroll-hint">
+        Scroll horizontally to view all stages and destination labs.
+      </p>
+
       <div className="diagram-scroll">
         <svg
           className="flow-svg"
           viewBox={`0 0 880 ${svgHeight}`}
           role="img"
-          aria-label="Sample flow from clinical sites through central lab aliquoting and shipments to destination labs"
+          aria-label="Sample flow from clinical sites through inbound shipments, direct whole-tube bypass or central lab aliquoting, to destination labs"
         >
-          {/* Main horizontal connectors */}
+          {/* Site -> Inbound & direct */}
           <path
             d={`M 164 ${midY} C 194 ${midY}, 200 ${midY}, 230 ${midY}`}
             fill="none"
@@ -132,39 +193,71 @@ export function FlowDiagram({
             strokeOpacity="0.35"
             strokeWidth={scaleStroke(stats.collectedTubes, maxFlow)}
           />
-          <path
-            d={`M 384 ${midY} C 414 ${midY}, 420 ${midY}, 450 ${midY}`}
-            fill="none"
-            stroke="#0F766E"
-            strokeOpacity="0.35"
-            strokeWidth={scaleStroke(stats.aliquotsCreated || stats.collectedTubes, maxFlow)}
-          />
 
-          {/* Pre-split loss branch */}
+          {/* Split-tube route: Inbound -> Central lab split */}
+          {stats.splitTubesEnteringCentral > 0 || stats.aliquotsCreated > 0 ? (
+            <path
+              d={`M 384 ${midY} C 414 ${midY}, 420 ${midY}, 450 ${midY}`}
+              fill="none"
+              stroke="#0F766E"
+              strokeOpacity="0.35"
+              strokeWidth={scaleStroke(stats.splitTubesEnteringCentral, maxFlow)}
+            />
+          ) : null}
+
+          {/* Direct whole-tube bypass lane (bypasses Central lab split) */}
+          {stats.directUsableTotal > 0 ? (
+            <g>
+              <path
+                d={`M 307 ${midY - 38} C 307 ${bypassY}, 340 ${bypassY}, 450 ${bypassY} L 620 ${bypassY}`}
+                fill="none"
+                stroke="#0072B2"
+                strokeOpacity="0.45"
+                strokeWidth={scaleStroke(stats.directUsableTotal, maxFlow)}
+                strokeDasharray="6 4"
+              />
+              <rect
+                x="418"
+                y={bypassY - 14}
+                width="202"
+                height="26"
+                rx="13"
+                fill="#EEF6FB"
+                stroke="#0072B2"
+                strokeOpacity="0.4"
+                strokeWidth="1"
+              />
+              <text x="519" y={bypassY + 3} textAnchor="middle" className="flow-bypass-label">
+                Direct whole tubes: {formatInt(stats.directUsableTotal)} (no split)
+              </text>
+            </g>
+          ) : null}
+
+          {/* Pre-split & direct loss branch */}
           {stats.preSplitLostTubes > 0 ? (
             <g>
               <path
-                d={`M 307 ${midY + 38} L 307 ${midY + 88}`}
+                d={`M 307 ${midY + 38} L 307 ${midY + 94}`}
                 fill="none"
                 stroke={LOSS_COLOR}
                 strokeWidth="2.5"
                 strokeDasharray="4 3"
               />
               <rect
-                x="196"
-                y={midY + 88}
-                width="222"
-                height="44"
+                x="184"
+                y={midY + 94}
+                width="240"
+                height="46"
                 rx="8"
                 fill="#FFF7ED"
                 stroke={LOSS_COLOR}
                 strokeWidth="1"
               />
-              <text x="208" y={midY + 106} className="flow-loss-title">
-                Pre-split loss: {formatInt(stats.preSplitLostTubes)} tubes
+              <text x="196" y={midY + 113} className="flow-loss-title">
+                Pre-split &amp; direct loss: {formatInt(stats.preSplitLostTubes)} tubes
               </text>
-              <text x="208" y={midY + 122} className="flow-loss-sub">
-                Cascades to {formatInt(stats.preSplitCascadeItems)} downstream items
+              <text x="196" y={midY + 129} className="flow-loss-sub">
+                {lossBranchSubtext}
               </text>
             </g>
           ) : null}
@@ -173,53 +266,66 @@ export function FlowDiagram({
           {stats.postSplitLostItems > 0 ? (
             <g>
               <path
-                d={`M 527 ${midY + 38} L 527 ${midY + 88}`}
+                d={`M 527 ${midY + 38} L 527 ${midY + 94}`}
                 fill="none"
                 stroke={LOSS_COLOR}
                 strokeWidth="2.5"
                 strokeDasharray="4 3"
               />
               <rect
-                x="434"
-                y={midY + 88}
-                width="222"
-                height="44"
+                x="436"
+                y={midY + 94}
+                width="224"
+                height="46"
                 rx="8"
                 fill="#FFF7ED"
                 stroke={LOSS_COLOR}
                 strokeWidth="1"
               />
-              <text x="446" y={midY + 106} className="flow-loss-title">
+              <text x="448" y={midY + 113} className="flow-loss-title">
                 Post-split loss: {formatInt(stats.postSplitLostItems)} aliquots
               </text>
-              <text x="446" y={midY + 122} className="flow-loss-sub">
+              <text x="448" y={midY + 129} className="flow-loss-sub">
                 Isolated to affected aliquots only
               </text>
             </g>
           ) : null}
 
-          {/* Outbound curves to each destination */}
+          {/* Outbound curves to each destination (split aliquots from Central Lab + direct whole tubes from bypass lane) */}
           {study.destinations.map((dest, idx) => {
-            const boxH = 52;
-            const gap = 12;
-            const totalDestH = destCount * boxH + (destCount - 1) * gap;
-            const startY = (svgHeight - totalDestH) / 2;
-            const y = startY + idx * (boxH + gap);
+            const y = destStartY + idx * (boxH + gap);
             const targetY = y + boxH / 2;
             const usable = stats.usableByDest[dest.id] ?? 0;
+            const directCount = stats.directUsableByDest[dest.id] ?? 0;
+            const aliquotCount = stats.aliquotUsableByDest[dest.id] ?? 0;
             const lost = stats.lostByDest[dest.id] ?? 0;
             const color = seriesColorForIndex(idx);
             const isSelected = selectedDestinationId === dest.id;
+            const dim = selectedDestinationId && !isSelected;
 
             return (
               <g key={dest.id}>
-                <path
-                  d={`M 604 ${midY} C 646 ${midY}, 648 ${targetY}, 684 ${targetY}`}
-                  fill="none"
-                  stroke={color}
-                  strokeOpacity={selectedDestinationId && !isSelected ? 0.16 : 0.45}
-                  strokeWidth={scaleStroke(usable, maxFlow)}
-                />
+                {aliquotCount > 0 ? (
+                  <path
+                    d={`M 604 ${midY} C 646 ${midY}, 648 ${targetY}, 684 ${targetY}`}
+                    fill="none"
+                    stroke={color}
+                    strokeOpacity={dim ? 0.14 : 0.48}
+                    strokeWidth={scaleStroke(aliquotCount, maxFlow)}
+                  />
+                ) : null}
+
+                {directCount > 0 ? (
+                  <path
+                    d={`M 620 ${bypassY} C 656 ${bypassY}, 654 ${targetY - 10}, 684 ${targetY - 10}`}
+                    fill="none"
+                    stroke={color}
+                    strokeOpacity={dim ? 0.14 : 0.5}
+                    strokeWidth={scaleStroke(directCount, maxFlow)}
+                    strokeDasharray="6 4"
+                  />
+                ) : null}
+
                 <g
                   role="button"
                   tabIndex={0}
@@ -245,10 +351,10 @@ export function FlowDiagram({
                     strokeWidth={isSelected ? "2" : "1"}
                   />
                   <rect x="684" y={y} width="5" height={boxH} rx="2" fill={color} />
-                  <text x="698" y={y + 20} className="flow-node-title">
+                  <text x="698" y={y + 23} className="flow-node-title">
                     {dest.shortName}
                   </text>
-                  <text x="698" y={y + 38} className="flow-node-metric" fill={USABLE_COLOR}>
+                  <text x="698" y={y + 43} className="flow-node-metric" fill={USABLE_COLOR}>
                     {formatInt(usable)} usable
                     {lost > 0 ? ` · ${formatInt(lost)} lost` : ""}
                   </text>

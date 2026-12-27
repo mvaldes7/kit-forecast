@@ -20,6 +20,21 @@ const VALID_STORAGE: ReadonlySet<string> = new Set<StorageCondition>([
   "ultra_low_80",
 ]);
 
+const RESERVED_ID_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function checkSafeIdentifier(
+  value: string,
+  path: string,
+  errors: StudyValidationError[]
+): void {
+  if (RESERVED_ID_KEYS.has(value)) {
+    errors.push({
+      path,
+      message: `Identifier "${value}" is reserved and not allowed.`,
+    });
+  }
+}
+
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const ROOT_KEYS = new Set([
@@ -248,6 +263,7 @@ export function parseStudy(input: unknown): ParseStudyResult {
       checkUnknownKeys(item, DEST_KEYS, p, errors);
       const id = readNonEmptyString(item, "id", `${p}.id`, errors, 60);
       if (id) {
+        checkSafeIdentifier(id, `${p}.id`, errors);
         if (destIds.has(id)) {
           errors.push({ path: `${p}.id`, message: `Duplicate destination id "${id}".` });
         }
@@ -286,6 +302,7 @@ export function parseStudy(input: unknown): ParseStudyResult {
       checkUnknownKeys(item, TUBE_KEYS, p, errors);
       const code = readNonEmptyString(item, "code", `${p}.code`, errors, 40);
       if (code) {
+        checkSafeIdentifier(code, `${p}.code`, errors);
         if (tubeCodes.has(code)) {
           errors.push({ path: `${p}.code`, message: `Duplicate tube code "${code}".` });
         }
@@ -331,6 +348,7 @@ export function parseStudy(input: unknown): ParseStudyResult {
       checkUnknownKeys(item, VISIT_KEYS, vp, errors);
       const id = readNonEmptyString(item, "id", `${vp}.id`, errors, 40);
       if (id) {
+        checkSafeIdentifier(id, `${vp}.id`, errors);
         if (visitIds.has(id)) {
           errors.push({ path: `${vp}.id`, message: `Duplicate visit id "${id}".` });
         }
@@ -446,6 +464,7 @@ export function parseStudy(input: unknown): ParseStudyResult {
                 checkUnknownKeys(aq, ALIQUOT_KEYS, ap, errors);
                 const aqId = readNonEmptyString(aq, "id", `${ap}.id`, errors, 40);
                 if (aqId) {
+                  checkSafeIdentifier(aqId, `${ap}.id`, errors);
                   if (aliquotIds.has(aqId)) {
                     errors.push({
                       path: `${ap}.id`,

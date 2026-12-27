@@ -83,8 +83,8 @@ export function WeeklyTimeline({
 
   const unitLabel =
     groupMode === "tube"
-      ? "Unit: original primary tubes collected"
-      : "Unit: destination items (split aliquots + direct whole tubes)";
+      ? "Unit: planned original primary tubes (before simulated losses)"
+      : "Unit: planned destination items (split aliquots + direct whole tubes, before simulated losses)";
 
   const chartH = 220;
   const padTop = 18;
@@ -101,9 +101,11 @@ export function WeeklyTimeline({
       <div className="card-header timeline-header">
         <div>
           <h2 id="timeline-heading" className="card-title">
-            Weekly collection timeline
+            Weekly planned collections timeline
           </h2>
-          <p className="card-subtitle">{unitLabel}. Click any week bar to jump playback.</p>
+          <p className="card-subtitle">
+            {unitLabel}. Whole-study forecast; click any week bar to jump playback.
+          </p>
         </div>
 
         <div className="timeline-controls">
@@ -170,112 +172,116 @@ export function WeeklyTimeline({
       </ul>
 
       {!viewAsTable ? (
-        <div className="diagram-scroll">
-          <svg
-            className="timeline-svg"
-            viewBox={`0 0 ${svgW} ${chartH}`}
-            role="img"
-            aria-label={`Weekly forecast chart grouped by ${groupMode === "tube" ? "tube code" : "destination lab"}`}
-          >
-            {yTicks.map((tick) => {
-              const y = padTop + plotH - (tick / maxWeekTotal) * plotH;
-              return (
-                <g key={tick}>
-                  <line
-                    x1={padLeft}
-                    y1={y}
-                    x2={svgW - padRight}
-                    y2={y}
-                    stroke="#E2E8F0"
-                    strokeWidth="1"
-                  />
-                  <text x={padLeft - 8} y={y + 4} textAnchor="end" className="axis-label">
-                    {formatInt(tick)}
-                  </text>
-                </g>
-              );
-            })}
-
-            {rows.map((row, rIdx) => {
-              const x = padLeft + rIdx * barSlot + 3;
-              const barW = Math.max(10, barSlot - 6);
-              const isCurrent = row.weekIndex === currentWeekIndex;
-              let accH = 0;
-
-              return (
-                <g
-                  key={row.weekIndex}
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`Week ${row.weekNumber} (${formatShortUtcDate(row.weekStartDate)}): ${formatInt(row.total)} ${groupMode === "tube" ? "primary tubes" : "destination items"}`}
-                  className="timeline-bar-group"
-                  onClick={() => onSelectWeek(row.weekIndex)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      onSelectWeek(row.weekIndex);
-                    }
-                  }}
-                >
-                  {isCurrent ? (
-                    <rect
-                      x={x - 2}
-                      y={padTop - 4}
-                      width={barW + 4}
-                      height={plotH + 8}
-                      rx="4"
-                      fill="#0072B2"
-                      fillOpacity="0.1"
-                      stroke="#0072B2"
-                      strokeWidth="1.5"
+        <>
+          <p className="mobile-scroll-hint">
+            Scroll horizontally to view all weeks, or switch to Table view for larger tap targets.
+          </p>
+          <div className="diagram-scroll">
+            <svg
+              className="timeline-svg"
+              viewBox={`0 0 ${svgW} ${chartH}`}
+              role="img"
+              aria-label={`Weekly planned collections chart grouped by ${groupMode === "tube" ? "tube code" : "destination lab"}`}
+            >
+              {yTicks.map((tick) => {
+                const y = padTop + plotH - (tick / maxWeekTotal) * plotH;
+                return (
+                  <g key={tick}>
+                    <line
+                      x1={padLeft}
+                      y1={y}
+                      x2={svgW - padRight}
+                      y2={y}
+                      stroke="#E2E8F0"
+                      strokeWidth="1"
                     />
-                  ) : null}
-
-                  {series.map((s) => {
-                    const val = row.counts[s.id] ?? 0;
-                    if (val <= 0) return null;
-                    const segH = (val / maxWeekTotal) * plotH;
-                    const y = padTop + plotH - accH - segH;
-                    accH += segH;
-                    return (
-                      <rect
-                        key={s.id}
-                        x={x}
-                        y={y}
-                        width={barW}
-                        height={Math.max(1, segH)}
-                        fill={s.color}
-                        rx="1.5"
-                      >
-                        <title>
-                          {
-                            `Week ${row.weekNumber} (${formatShortUtcDate(row.weekStartDate)}) · ${s.label}: ${formatInt(val)}`
-                          }
-                        </title>
-                      </rect>
-                    );
-                  })}
-
-                  {/* Show every Nth label so ticks never collide */}
-                  {isCurrent ||
-                  ((rIdx === 0 ||
-                    rIdx === rows.length - 1 ||
-                    rIdx % Math.max(1, Math.ceil(rows.length / 9)) === 0) &&
-                    Math.abs(rIdx - currentWeekIndex) >= 2) ? (
-                    <text
-                      x={x + barW / 2}
-                      y={chartH - 14}
-                      textAnchor="middle"
-                      className={`axis-label ${isCurrent ? "axis-label-active" : ""}`}
-                    >
-                      W{row.weekNumber}
+                    <text x={padLeft - 8} y={y + 4} textAnchor="end" className="axis-label">
+                      {formatInt(tick)}
                     </text>
-                  ) : null}
-                </g>
-              );
-            })}
-          </svg>
-        </div>
+                  </g>
+                );
+              })}
+
+              {rows.map((row, rIdx) => {
+                const x = padLeft + rIdx * barSlot + 3;
+                const barW = Math.max(10, barSlot - 6);
+                const isCurrent = row.weekIndex === currentWeekIndex;
+                let accH = 0;
+
+                return (
+                  <g
+                    key={row.weekIndex}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Week ${row.weekNumber} (${formatShortUtcDate(row.weekStartDate)}): ${formatInt(row.total)} ${groupMode === "tube" ? "planned primary tubes" : "planned destination items"}`}
+                    className="timeline-bar-group"
+                    onClick={() => onSelectWeek(row.weekIndex)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        onSelectWeek(row.weekIndex);
+                      }
+                    }}
+                  >
+                    {isCurrent ? (
+                      <rect
+                        x={x - 2}
+                        y={padTop - 4}
+                        width={barW + 4}
+                        height={plotH + 8}
+                        rx="4"
+                        fill="#0072B2"
+                        fillOpacity="0.1"
+                        stroke="#0072B2"
+                        strokeWidth="1.5"
+                      />
+                    ) : null}
+
+                    {series.map((s) => {
+                      const val = row.counts[s.id] ?? 0;
+                      if (val <= 0) return null;
+                      const segH = (val / maxWeekTotal) * plotH;
+                      const y = padTop + plotH - accH - segH;
+                      accH += segH;
+                      return (
+                        <rect
+                          key={s.id}
+                          x={x}
+                          y={y}
+                          width={barW}
+                          height={Math.max(1, segH)}
+                          fill={s.color}
+                          rx="1.5"
+                        >
+                          <title>
+                            {
+                              `Week ${row.weekNumber} (${formatShortUtcDate(row.weekStartDate)}) · ${s.label}: ${formatInt(val)} planned`
+                            }
+                          </title>
+                        </rect>
+                      );
+                    })}
+
+                    {isCurrent ||
+                    ((rIdx === 0 ||
+                      rIdx === rows.length - 1 ||
+                      rIdx % Math.max(1, Math.ceil(rows.length / 9)) === 0) &&
+                      Math.abs(rIdx - currentWeekIndex) >= 2) ? (
+                      <text
+                        x={x + barW / 2}
+                        y={chartH - 14}
+                        textAnchor="middle"
+                        className={`axis-label ${isCurrent ? "axis-label-active" : ""}`}
+                      >
+                        W{row.weekNumber}
+                      </text>
+                    ) : null}
+                  </g>
+                );
+              })}
+            </svg>
+          </div>
+        </>
       ) : (
         <div className="table-scroll">
           <table className="data-table">
@@ -289,7 +295,7 @@ export function WeeklyTimeline({
                   </th>
                 ))}
                 <th scope="col" className="num-col">
-                  Total
+                  Total planned
                 </th>
               </tr>
             </thead>

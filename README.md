@@ -19,6 +19,7 @@ Clinical trial sample collection, routing, and Monte Carlo logistics simulator f
 - **Screening failures:** Additional screened subjects (`round(enrolled * rate / (1 - rate))`) attend only screening visits (`dayOffset < 0`) and do not proceed to post-screening visits.
 - **Dropouts:** Post-screening visit retention declines linearly across the study follow-up window up to the configured dropout rate; once a subject drops out, all subsequent visits are skipped.
 - **Shipment batching:** Samples are grouped into weekly shipments by `(site, destination, week)` (inbound to Central Lab for split tubes; outbound from Central Lab to downstream labs for post-split aliquots; direct site-to-destination for whole tubes). Transit loss is drawn once per shipment so every item in a lost shipment fails together.
+- **Stability windows (v1):** Stability hours from the study plan are displayed as sample metadata; stability-window expiry uses the editable flat probability pre-split and post-split (making the engine model dwell time against stability hours is tracked as `M3-4`).
 - **Loss recording & conservation:** Each tube or aliquot is recorded once at the first stage where it fails and stops there. Every planned item ends either usable or lost in exactly one stage.
 - **Percentiles:** P10, P50 (median), and P90 are computed independently from each metric's distribution across simulated runs (subgroup percentiles are never summed).
 

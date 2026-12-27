@@ -46,6 +46,18 @@ describe("parseStudy", () => {
     }
   });
 
+  it("rejects reserved prototype-polluting identifiers such as __proto__", () => {
+    const raw = JSON.stringify(fictionalStudy).replace(
+      '"central-safety"',
+      '"__proto__"'
+    );
+    const result = parseStudyJsonText(raw);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.errors.some((e) => e.path === "destinations[0].id")).toBe(true);
+    }
+  });
+
   it("rejects oversized JSON uploads over the 512 KB cap", () => {
     const huge = " ".repeat(MAX_STUDY_UPLOAD_BYTES + 10);
     const result = parseStudyJsonText(huge);

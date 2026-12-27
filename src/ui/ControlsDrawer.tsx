@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import type { ForecastResult } from "../engine/forecast";
 import type { EnrollmentParams, LossAssumptions } from "../study/types";
 import { formatInt } from "./format";
@@ -11,17 +12,180 @@ interface ControlsDrawerProps {
   onChangeAssumptions: (patch: Partial<LossAssumptions>) => void;
 }
 
+interface BufferedNumberInputProps {
+  id: string;
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  integer?: boolean;
+  className?: string;
+  onCommit: (val: number) => void;
+}
+
+/**
+ * Allows clearing and typing freely without inserting replacement values mid-edit.
+ * Out-of-range values show an inline message instead of silently clamping while typing;
+ * on blur, invalid/empty drafts restore the last valid value or clamp with range guidance.
+ */
+function BufferedNumberInput({
+  id,
+  label,
+  value,
+  min,
+  max,
+  step = 1,
+  integer = true,
+  className = "number-input",
+  onCommit,
+}: BufferedNumberInputProps) {
+  const [text, setText] = useState<string>(String(value));
+  const [focused, setFocused] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!focused) {
+      setText(String(value));
+      setError(null);
+    }
+  }, [value, focused]);
+
+  const handleChange = (raw: string) => {
+    setText(raw);
+    const trimmed = raw.trim();
+    if (trimmed === "") {
+      setError(`Enter a value between ${min} and ${max}.`);
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) {
+      setError(`Enter a valid number between ${min} and ${max}.`);
+      return;
+    }
+    if (parsed < min || parsed > max) {
+      setError(`Must be between ${min} and ${max}.`);
+      return;
+    }
+    setError(null);
+    onCommit(integer ? Math.round(parsed) : parsed);
+  };
+
+  const handleBlur = () => {
+    setFocused(false);
+    const trimmed = text.trim();
+    const parsed = Number(trimmed);
+    if (trimmed === "" || !Number.isFinite(parsed)) {
+      setText(String(value));
+      setError(null);
+      return;
+    }
+    if (parsed < min || parsed > max) {
+      const clamped = Math.max(min, Math.min(max, integer ? Math.round(parsed) : parsed));
+      onCommit(clamped);
+      setText(String(clamped));
+      setError(null);
+      return;
+    }
+    const finalVal = integer ? Math.round(parsed) : parsed;
+    onCommit(finalVal);
+    setText(String(finalVal));
+    setError(null);
+  };
+
+  return (
+    <div className="field-group">
+      <label htmlFor={id} className="field-label">
+        {label}
+      </label>
+      <input
+        id={id}
+        type="number"
+        inputMode={integer ? "numeric" : "decimal"}
+        min={min}
+        max={max}
+        step={step}
+        value={text}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? `${id}-err` : undefined}
+        onFocus={() => setFocused(true)}
+        onChange={(e) => handleChange(e.target.value)}
+        onBlur={handleBlur}
+        className={className}
+      />
+      {error ? (
+        <p id={`${id}-err`} className="field-error" role="status" aria-live="polite">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 interface PercentInputProps {
   id: string;
   label: string;
   hint: string;
   value: number; // 0..1
   maxPct?: number;
+  sliderMaxPct?: number;
   onChange: (val: number) => void;
 }
 
-function PercentInput({ id, label, hint, value, maxPct = 100, onChange }: PercentInputProps) {
+function PercentInput({
+  id,
+  label,
+  hint,
+  value,
+  maxPct = 100,
+  sliderMaxPct,
+  onChange,
+}: PercentInputProps) {
   const pct = Math.round(value * 1000) / 10;
+  const [text, setText] = useState<string>(String(pct));
+  const [focused, setFocused] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!focused) {
+      setText(String(pct));
+      setError(null);
+    }
+  }, [pct, focused]);
+
+  const effectiveSliderMax = sliderMaxPct ?? Math.min(maxPct, 50);
+
+  const handleNumberChange = (raw: string) => {
+    setText(raw);
+    const trimmed = raw.trim();
+    if (trimmed === "") {
+      setError(`Enter 0–${maxPct}%.`);
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > maxPct) {
+      setError(`Must be between 0% and ${maxPct}%.`);
+      return;
+    }
+    setError(null);
+    onChange(parsed / 100);
+  };
+
+  const handleNumberBlur = () => {
+    setFocused(false);
+    const trimmed = text.trim();
+    const parsed = Number(trimmed);
+    if (trimmed === "" || !Number.isFinite(parsed)) {
+      setText(String(pct));
+      setError(null);
+      return;
+    }
+    const clamped = Math.max(0, Math.min(maxPct, Math.round(parsed * 10) / 10));
+    onChange(clamped / 100);
+    setText(String(clamped));
+    setError(null);
+  };
+
   return (
     <div className="field-group">
       <div className="field-label-row">
@@ -35,9 +199,9 @@ function PercentInput({ id, label, hint, value, maxPct = 100, onChange }: Percen
           id={`${id}-range`}
           type="range"
           min={0}
-          max={Math.min(maxPct, 50)}
+          max={effectiveSliderMax}
           step={0.5}
-          value={Math.min(pct, Math.min(maxPct, 50))}
+          value={Math.min(pct, effectiveSliderMax)}
           onChange={(e) => onChange(Number(e.target.value) / 100)}
           aria-label={`${label} slider`}
           className="field-range"
@@ -49,16 +213,20 @@ function PercentInput({ id, label, hint, value, maxPct = 100, onChange }: Percen
           min={0}
           max={maxPct}
           step={0.5}
-          value={pct}
-          onChange={(e) => {
-            const parsed = Number(e.target.value);
-            if (Number.isFinite(parsed)) {
-              onChange(Math.max(0, Math.min(maxPct, parsed)) / 100);
-            }
-          }}
+          value={text}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? `${id}-err` : undefined}
+          onFocus={() => setFocused(true)}
+          onChange={(e) => handleNumberChange(e.target.value)}
+          onBlur={handleNumberBlur}
           className="number-input number-input-sm"
         />
       </div>
+      {error ? (
+        <p id={`${id}-err`} className="field-error" role="status" aria-live="polite">
+          {error}
+        </p>
+      ) : null}
       <p className="field-hint">{hint}</p>
     </div>
   );
@@ -86,47 +254,23 @@ export function ControlsDrawer({
 
         <div className="fields-stack">
           <div className="field-row-2">
-            <div className="field-group">
-              <label htmlFor="inp-subjects" className="field-label">
-                Enrolled subjects
-              </label>
-              <input
-                id="inp-subjects"
-                type="number"
-                inputMode="numeric"
-                min={1}
-                max={500}
-                value={enrollment.subjectCount}
-                onChange={(e) => {
-                  const n = Number(e.target.value);
-                  if (Number.isFinite(n)) {
-                    onChangeEnrollment({ subjectCount: Math.max(1, Math.min(500, Math.round(n))) });
-                  }
-                }}
-                className="number-input"
-              />
-            </div>
+            <BufferedNumberInput
+              id="inp-subjects"
+              label="Enrolled subjects"
+              value={enrollment.subjectCount}
+              min={1}
+              max={500}
+              onCommit={(n) => onChangeEnrollment({ subjectCount: n })}
+            />
 
-            <div className="field-group">
-              <label htmlFor="inp-sites" className="field-label">
-                Clinical sites
-              </label>
-              <input
-                id="inp-sites"
-                type="number"
-                inputMode="numeric"
-                min={1}
-                max={50}
-                value={enrollment.siteCount}
-                onChange={(e) => {
-                  const n = Number(e.target.value);
-                  if (Number.isFinite(n)) {
-                    onChangeEnrollment({ siteCount: Math.max(1, Math.min(50, Math.round(n))) });
-                  }
-                }}
-                className="number-input"
-              />
-            </div>
+            <BufferedNumberInput
+              id="inp-sites"
+              label="Clinical sites"
+              value={enrollment.siteCount}
+              min={1}
+              max={50}
+              onCommit={(n) => onChangeEnrollment({ siteCount: n })}
+            />
           </div>
 
           <div className="field-row-2">
@@ -147,28 +291,14 @@ export function ControlsDrawer({
               />
             </div>
 
-            <div className="field-group">
-              <label htmlFor="inp-weeks" className="field-label">
-                Enrollment (weeks)
-              </label>
-              <input
-                id="inp-weeks"
-                type="number"
-                inputMode="numeric"
-                min={1}
-                max={104}
-                value={enrollment.enrollmentWeeks}
-                onChange={(e) => {
-                  const n = Number(e.target.value);
-                  if (Number.isFinite(n)) {
-                    onChangeEnrollment({
-                      enrollmentWeeks: Math.max(1, Math.min(104, Math.round(n))),
-                    });
-                  }
-                }}
-                className="number-input"
-              />
-            </div>
+            <BufferedNumberInput
+              id="inp-weeks"
+              label="Enrollment (weeks)"
+              value={enrollment.enrollmentWeeks}
+              min={1}
+              max={104}
+              onCommit={(n) => onChangeEnrollment({ enrollmentWeeks: n })}
+            />
           </div>
 
           <PercentInput
@@ -176,11 +306,12 @@ export function ControlsDrawer({
             label="Screening failure rate"
             hint={
               forecast
-                ? `Adds ${formatInt(forecast.screenFailedSubjectCount)} screened-only subjects for screening visits.`
-                : "Adds extra screened subjects who attend screening visits only."
+                ? `Adds ${formatInt(forecast.screenFailedSubjectCount)} screened-only subjects for screening visits (0–90%).`
+                : "Adds extra screened subjects who attend screening visits only (0–90%)."
             }
             value={enrollment.screeningFailureRate}
-            maxPct={80}
+            maxPct={90}
+            sliderMaxPct={90}
             onChange={(v) => onChangeEnrollment({ screeningFailureRate: v })}
           />
 
@@ -189,11 +320,12 @@ export function ControlsDrawer({
             label="Study dropout rate"
             hint={
               forecast
-                ? `${formatInt(forecast.dropoutSubjectCount)} enrolled subjects stop before later visits.`
-                : "Stops affected subjects from attending later visits."
+                ? `${formatInt(forecast.dropoutSubjectCount)} enrolled subjects stop before later visits (0–90%).`
+                : "Stops affected subjects from attending later visits (0–90%)."
             }
             value={enrollment.dropoutRate}
-            maxPct={80}
+            maxPct={90}
+            sliderMaxPct={90}
             onChange={(v) => onChangeEnrollment({ dropoutRate: v })}
           />
         </div>
@@ -213,7 +345,7 @@ export function ControlsDrawer({
           <PercentInput
             id="inp-missed"
             label="Missed collection"
-            hint="Site-level pre-split loss. Cascades to all aliquots."
+            hint="Site-level pre-split loss. Cascades to all aliquots on split tubes."
             value={assumptions.missedCollection}
             onChange={(v) => onChangeAssumptions({ missedCollection: v })}
           />
@@ -241,58 +373,30 @@ export function ControlsDrawer({
           <PercentInput
             id="inp-stability"
             label="Stability-window expiry"
-            hint="Applied pre-split and post-split when handling exceeds stability hours."
+            hint="Flat probability applied pre-split and post-split regardless of study stability hours (stability windows are displayed as metadata only in v1)."
             value={assumptions.stabilityExpiry}
             onChange={(v) => onChangeAssumptions({ stabilityExpiry: v })}
           />
 
           <div className="field-row-2">
-            <div className="field-group">
-              <label htmlFor="inp-seed" className="field-label">
-                Random seed
-              </label>
-              <input
-                id="inp-seed"
-                type="number"
-                inputMode="numeric"
-                min={0}
-                max={2147483647}
-                value={assumptions.seed}
-                onChange={(e) => {
-                  const n = Number(e.target.value);
-                  if (Number.isFinite(n)) {
-                    onChangeAssumptions({
-                      seed: Math.max(0, Math.min(2147483647, Math.round(n))),
-                    });
-                  }
-                }}
-                className="number-input"
-              />
-            </div>
+            <BufferedNumberInput
+              id="inp-seed"
+              label="Random seed"
+              value={assumptions.seed}
+              min={0}
+              max={2147483647}
+              onCommit={(n) => onChangeAssumptions({ seed: n })}
+            />
 
-            <div className="field-group">
-              <label htmlFor="inp-iter" className="field-label">
-                Monte Carlo runs
-              </label>
-              <input
-                id="inp-iter"
-                type="number"
-                inputMode="numeric"
-                min={25}
-                max={500}
-                step={25}
-                value={assumptions.iterations}
-                onChange={(e) => {
-                  const n = Number(e.target.value);
-                  if (Number.isFinite(n)) {
-                    onChangeAssumptions({
-                      iterations: Math.max(25, Math.min(500, Math.round(n))),
-                    });
-                  }
-                }}
-                className="number-input"
-              />
-            </div>
+            <BufferedNumberInput
+              id="inp-iter"
+              label="Monte Carlo runs"
+              value={assumptions.iterations}
+              min={25}
+              max={500}
+              step={25}
+              onCommit={(n) => onChangeAssumptions({ iterations: n })}
+            />
           </div>
         </div>
       </section>
@@ -315,6 +419,10 @@ export function ControlsDrawer({
           <li>
             <strong>Shipment grouping:</strong> Samples batch weekly by site, destination, and week.
             Transit loss is drawn once per shipment.
+          </li>
+          <li>
+            <strong>Stability windows (v1):</strong> Stability hours from the study plan are shown
+            as sample metadata; stability expiry currently uses the flat probability set above.
           </li>
           <li>
             <strong>Seeded reproducibility:</strong> Random draws are keyed by seed, run, entity ID,

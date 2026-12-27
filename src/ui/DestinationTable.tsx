@@ -6,9 +6,10 @@ import { seriesColorForIndex } from "./palette";
 interface DestinationTableProps {
   study: StudyPlan;
   simulation: SimulationResult;
+  totalWeeks: number;
 }
 
-export function DestinationTable({ study, simulation }: DestinationTableProps) {
+export function DestinationTable({ study, simulation, totalWeeks }: DestinationTableProps) {
   const destMap = new Map(study.destinations.map((d, i) => [d.id, { spec: d, index: i }]));
 
   return (
@@ -16,11 +17,12 @@ export function DestinationTable({ study, simulation }: DestinationTableProps) {
       <div className="card-header">
         <div>
           <h2 id="dest-table-heading" className="card-title">
-            Destination lab outcomes
+            Destination lab outcomes (whole study)
           </h2>
           <p className="card-subtitle">
-            Median (P50) and 10th–90th percentile range across {formatInt(simulation.iterations)}{" "}
-            seeded Monte Carlo runs. Percentiles are computed independently per metric.
+            Whole study — all {formatInt(totalWeeks)} week{totalWeeks === 1 ? "" : "s"}. Median
+            (P50) and 10th–90th percentile range across {formatInt(simulation.iterations)} seeded
+            Monte Carlo runs. Percentiles are computed independently per metric.
           </p>
         </div>
       </div>
@@ -34,7 +36,7 @@ export function DestinationTable({ study, simulation }: DestinationTableProps) {
               <th scope="col" className="num-col">Median usable (P50)</th>
               <th scope="col" className="num-col">P10–P90 range</th>
               <th scope="col" className="num-col">Yield (P50)</th>
-              <th scope="col" className="num-col">Pre-split cascade</th>
+              <th scope="col" className="num-col">Pre-split &amp; direct loss</th>
               <th scope="col" className="num-col">Post-split loss</th>
             </tr>
           </thead>
@@ -75,7 +77,9 @@ export function DestinationTable({ study, simulation }: DestinationTableProps) {
       </div>
 
       <div className="failure-strip" aria-label="Median destination items lost by cause">
-        <div className="failure-strip-title">Median destination items lost by cause (P50 across runs)</div>
+        <div className="failure-strip-title">
+          Whole-study median destination items lost by cause (P50 across runs)
+        </div>
         <div className="failure-pills tabular-nums">
           <span>Missed collection: <strong>{formatInt(simulation.failureBreakdown.missedCollection.p50)}</strong></span>
           <span>Improper storage: <strong>{formatInt(simulation.failureBreakdown.improperStorage.p50)}</strong></span>
