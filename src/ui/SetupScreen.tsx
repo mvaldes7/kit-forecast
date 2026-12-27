@@ -7,6 +7,7 @@ import {
 } from "../study/extraction";
 import { buildMockLabManualExtraction } from "../study/fictionalExtractionDemo";
 import { isValidIsoDate, parseStudyJsonText } from "../study/parseStudy";
+import { formatExtractionHttpError } from "./extractErrors";
 import {
   MAX_STUDY_UPLOAD_BYTES,
   type EnrollmentParams,
@@ -217,8 +218,8 @@ export function SetupScreen({
       const form = new FormData();
       form.append("file", selectedPdf, selectedPdf.name);
 
-      // Same-origin deployment behind Cloudflare Access sends CF_Authorization automatically
-      // without embedding any secret in the frontend bundle.
+      // Same-origin deployment behind Vercel Authentication ("All Deployments") sends the
+      // session cookie automatically without embedding any secret in the frontend bundle.
       const response = await fetch(EXTRACT_API_URL, {
         method: "POST",
         body: form,
@@ -231,7 +232,7 @@ export function SetupScreen({
 
       if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
         setPdfError(
-          "Your Cloudflare Access session may have expired. Reload the page to sign in again, then retry."
+          "Your Vercel Authentication session may have expired. Reload the page to sign in again, then retry."
         );
         return;
       }
@@ -269,20 +270,7 @@ export function SetupScreen({
       if (requestGenRef.current !== myGen) return;
 
       if (!response.ok) {
-        if (response.status === 401 || response.status === 403) {
-          setPdfError(
-            "Authentication required. If this site is protected by Cloudflare Access, reload the page to sign in, or use the fictional demo / JSON upload."
-          );
-          return;
-        }
-        if (response.status === 429) {
-          setPdfError(
-            payload.error ||
-              "Too many extraction requests or AI quota reached. Wait a minute and try again."
-          );
-          return;
-        }
-        setPdfError(payload.error || `Extraction failed (HTTP ${response.status}). Please try again.`);
+        setPdfError(formatExtractionHttpError(response.status, payload.error));
         return;
       }
 

@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "lint": "eslint .",
     "typecheck": "tsc -b --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "verify:api": "node scripts/verify-api-esm.mjs"
   },
   "dependencies": {
     "react": "^19.1.0",

@@ -11,7 +11,7 @@ import {
   type TubeTypeSpec,
   type VisitCollectionSpec,
   type VisitSpec,
-} from "./types";
+} from "./types.js";
 
 const VALID_STORAGE: ReadonlySet<string> = new Set<StorageCondition>([
   "ambient",

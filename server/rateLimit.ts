@@ -9,9 +9,13 @@ export interface SlidingWindowConfig {
 }
 
 /**
- * Lightweight per-isolate sliding-window rate limiter keyed by client IP.
- * Protects the free-tier Worker against bursts; in multi-isolate production,
- * combine with a Cloudflare Rate Limiting binding or WAF rule.
+ * Lightweight per-instance sliding-window rate limiter keyed by Vercel's trusted client IP.
+ *
+ * Serverless limitation: Vercel Functions (including Fluid Compute) scale to zero when idle
+ * and can run across multiple warm instances concurrently, so in-memory state is best-effort
+ * per warm instance rather than a globally consistent quota. For private single-owner hosting
+ * behind Vercel Authentication ("All Deployments") this guards against accidental bursts;
+ * if ever opened publicly, add Vercel Firewall rate-limiting rules or an external store (Redis).
  */
 export class InMemoryRateLimiter {
   private readonly hits = new Map<string, number[]>();

@@ -1,0 +1,24 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "outDir": ".tmp-api-verify",
+    "rootDir": ".",
+    "strict": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "noEmit": false
+  },
+  "include": [
+    "api/extract-study.ts",
+    "server/extractHandler.ts",
+    "server/gemini.ts",
+    "server/rateLimit.ts",
+    "src/study/extraction.ts",
+    "src/study/parseStudy.ts",
+    "src/study/types.ts"
+  ]
+}

@@ -3,30 +3,29 @@ import {
   isPdfMagicBytes,
   MAX_PDF_UPLOAD_BYTES,
   normalizeExtractionPayload,
-} from "../../src/study/extraction";
-import {
-  extractAccessTokenFromRequest,
-  normalizeTeamDomain,
-  verifyCloudflareAccessJwt,
-} from "./cfAccess";
-import { callGeminiPdfExtraction, GeminiUpstreamError } from "./gemini";
-import { InMemoryRateLimiter } from "./rateLimit";
+} from "../src/study/extraction.js";
+import { callGeminiPdfExtraction, GeminiUpstreamError } from "./gemini.js";
+import { InMemoryRateLimiter } from "./rateLimit.js";
 
-export interface CloudflareRateLimiterBinding {
-  limit(options: { key: string }): Promise<{ success: boolean }>;
-}
-
-export interface WorkerEnv {
+export interface ServerEnv {
+  /** Server-side only Gemini API key (NEVER expose with a VITE_ prefix) */
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
+  /** Comma-separated exact allowed browser origins (no wildcards) */
   ALLOWED_ORIGINS?: string;
-  /** Cloudflare Access team domain (e.g. "myteam.cloudflareaccess.com") */
-  CF_ACCESS_TEAM_DOMAIN?: string;
-  /** Cloudflare Access application Audience (AUD) tag */
-  CF_ACCESS_AUD?: string;
-  /** Optional shared secret for non-browser API callers (never embed in frontend bundle) */
+  /**
+   * Explicit fail-closed opt-in confirming that Vercel Authentication is set to
+   * "All Deployments" in Vercel Project Settings before deployment.
+   * Note: a Vercel Function cannot programmatically inspect Dashboard protection settings,
+   * so this flag prevents accidental unconfigured exposure.
+   */
+  VERCEL_AUTH_PROTECTION_ENABLED?: string;
+  /** Vercel system env var: "production" | "preview" | "development" */
+  VERCEL_ENV?: string;
+  /** Preview deployments are rejected by default unless explicitly set to "true" */
+  ALLOW_PREVIEW_EXTRACT?: string;
+  /** Optional shared secret for non-browser CLI/API callers (never embed in frontend bundle) */
   EXTRACT_AUTH_TOKEN?: string;
-  RATE_LIMITER?: CloudflareRateLimiterBinding;
 }
 
 export interface HandlerDeps {
@@ -36,6 +35,7 @@ export interface HandlerDeps {
 }
 
 const DEFAULT_MODEL = "gemini-3.5-flash-lite";
+// 4 MB PDF cap + 64 KB multipart overhead fits safely inside Vercel's 4.5 MB request body limit
 const MAX_MULTIPART_BODY_BYTES = MAX_PDF_UPLOAD_BYTES + 65_536;
 
 const DEFAULT_RATE_LIMITER = new InMemoryRateLimiter({
@@ -53,12 +53,20 @@ const SECURITY_HEADERS: Record<string, string> = {
 
 function parseAllowedOrigins(raw?: string): Set<string> {
   if (!raw) return new Set();
-  return new Set(
-    raw
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean)
-  );
+  const out = new Set<string>();
+  for (const part of raw.split(",")) {
+    const trimmed = part.trim().replace(/\/+$/, "");
+    if (!trimmed || trimmed === "*" || trimmed.includes("*")) continue;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+        out.add(parsed.origin);
+      }
+    } catch {
+      // Ignore malformed origin entries
+    }
+  }
+  return out;
 }
 
 function buildCorsHeaders(origin: string | null, allowed: Set<string>): Record<string, string> {
@@ -92,11 +100,18 @@ function jsonResponse(
 }
 
 /**
- * Rely on Cloudflare's CF-Connecting-IP header rather than client-spoofable X-Forwarded-For.
+ * Extracts Vercel's trusted client IP header (x-vercel-forwarded-for, then x-real-ip).
+ * Never falls back to raw client-spoofable x-forwarded-for.
  */
-function getClientIp(request: Request): string {
-  const cfIp = request.headers.get("cf-connecting-ip")?.trim();
-  return cfIp || "unknown";
+export function getTrustedClientIp(request: Request): string {
+  const vercelForwarded = request.headers.get("x-vercel-forwarded-for")?.trim();
+  if (vercelForwarded) {
+    const first = vercelForwarded.split(",")[0]?.trim();
+    if (first) return first;
+  }
+  const realIp = request.headers.get("x-real-ip")?.trim();
+  if (realIp) return realIp;
+  return "unknown";
 }
 
 function timingSafeEqualString(a: string, b: string): boolean {
@@ -152,76 +167,50 @@ async function readBodyWithinLimit(
 }
 
 /**
- * Always fail-closed authentication. No bypass flag exists.
- * Supports:
- * 1) Cryptographically verified Cloudflare Access JWT (Cf-Access-Jwt-Assertion header or CF_Authorization cookie)
- *    using CF_ACCESS_TEAM_DOMAIN + CF_ACCESS_AUD.
- * 2) Optional EXTRACT_AUTH_TOKEN shared secret (constant-time match) for non-browser API callers.
+ * Fail-closed protection gate for private Vercel Hobby hosting.
+ * - Rejects preview deployments by default (unless ALLOW_PREVIEW_EXTRACT="true").
+ * - Requires either VERCEL_AUTH_PROTECTION_ENABLED="true" (confirming Vercel Authentication
+ *   is enabled for All Deployments at the edge) or a valid EXTRACT_AUTH_TOKEN header.
+ * - Fails closed (503) when neither protection mode is explicitly configured.
  */
-async function checkAuth(
+function checkProtection(
   request: Request,
-  env: WorkerEnv,
-  deps: HandlerDeps
-): Promise<{ ok: true } | { ok: false; status: number; message: string }> {
-  const rawDomain = env.CF_ACCESS_TEAM_DOMAIN?.trim() ?? "";
-  const rawAud = env.CF_ACCESS_AUD?.trim() ?? "";
-  const hasPartialAccessConfig = Boolean(rawDomain) !== Boolean(rawAud);
-  if (hasPartialAccessConfig) {
+  env: ServerEnv
+): { ok: true } | { ok: false; status: number; message: string } {
+  if (env.VERCEL_ENV === "preview" && env.ALLOW_PREVIEW_EXTRACT !== "true") {
     return {
       ok: false,
-      status: 503,
-      message: "Cloudflare Access authentication is partially configured.",
+      status: 403,
+      message: "Extraction is disabled on preview deployments.",
     };
   }
 
-  const normalizedDomain = rawDomain ? normalizeTeamDomain(rawDomain) : null;
-  if (rawDomain && !normalizedDomain) {
-    return {
-      ok: false,
-      status: 503,
-      message: "Cloudflare Access team domain configuration is invalid.",
-    };
-  }
-
-  const hasAccessConfig = Boolean(normalizedDomain && rawAud);
+  const vercelProtectionConfigured = env.VERCEL_AUTH_PROTECTION_ENABLED === "true";
   const hasTokenConfig = Boolean(env.EXTRACT_AUTH_TOKEN && env.EXTRACT_AUTH_TOKEN.trim().length > 0);
 
-  if (!hasAccessConfig && !hasTokenConfig) {
+  if (!vercelProtectionConfigured && !hasTokenConfig) {
     return {
       ok: false,
       status: 503,
-      message: "Endpoint authentication is not configured.",
+      message: "Endpoint protection is not configured.",
     };
   }
 
-  if (hasAccessConfig && normalizedDomain) {
-    const jwt = extractAccessTokenFromRequest(request);
-    if (jwt) {
-      const verified = await verifyCloudflareAccessJwt({
-        token: jwt,
-        teamDomain: normalizedDomain,
-        expectedAud: rawAud,
-        fetchImpl: deps.fetchImpl,
-        nowMs: deps.now ? deps.now() : Date.now(),
-      });
-      if (verified.ok) {
-        return { ok: true };
-      }
-    }
+  if (vercelProtectionConfigured) {
+    return { ok: true };
   }
 
-  if (hasTokenConfig) {
-    const expected = env.EXTRACT_AUTH_TOKEN!.trim();
-    const headerToken = request.headers.get("x-extract-token")?.trim();
-    const authHeader = request.headers.get("authorization")?.trim();
-    const bearer =
-      authHeader && authHeader.toLowerCase().startsWith("bearer ")
-        ? authHeader.slice(7).trim()
-        : "";
-    const provided = headerToken || bearer;
-    if (provided && timingSafeEqualString(provided, expected)) {
-      return { ok: true };
-    }
+  // Token-only mode (for local testing or non-browser CLI callers)
+  const expected = env.EXTRACT_AUTH_TOKEN!.trim();
+  const headerToken = request.headers.get("x-extract-token")?.trim();
+  const authHeader = request.headers.get("authorization")?.trim();
+  const bearer =
+    authHeader && authHeader.toLowerCase().startsWith("bearer ")
+      ? authHeader.slice(7).trim()
+      : "";
+  const provided = headerToken || bearer;
+  if (provided && timingSafeEqualString(provided, expected)) {
+    return { ok: true };
   }
 
   return {
@@ -232,15 +221,14 @@ async function checkAuth(
 }
 
 /**
- * Pure request handler with injectable deps for deterministic unit testing.
+ * Pure request handler for POST /api/extract-study with injectable deps for deterministic tests.
  * Privacy: Kit Forecast never stores or logs uploaded PDF bytes, filenames, or extracted content.
  */
-export async function handleRequest(
+export async function handleExtractRequest(
   request: Request,
-  env: WorkerEnv,
+  env: ServerEnv,
   deps: HandlerDeps = {}
 ): Promise<Response> {
-  const url = new URL(request.url);
   const origin = request.headers.get("origin");
   const allowedOrigins = parseAllowedOrigins(env.ALLOWED_ORIGINS);
   const corsHeaders = buildCorsHeaders(origin, allowedOrigins);
@@ -255,52 +243,32 @@ export async function handleRequest(
     });
   }
 
-  if (url.pathname === "/api/health" && request.method === "GET") {
-    return jsonResponse(200, { ok: true, service: "kit-forecast-extractor" }, corsHeaders);
-  }
-
-  if (url.pathname !== "/api/extract-study") {
-    return jsonResponse(404, { error: "Not found." }, corsHeaders);
-  }
-
   if (request.method !== "POST") {
     return jsonResponse(405, { error: "Method not allowed. Use POST." }, corsHeaders);
   }
 
-  // Fail-closed Origin enforcement on POST /api/extract-study
+  // Fail-closed exact Origin enforcement (no wildcard *)
   if (allowedOrigins.size === 0 || !origin || !allowedOrigins.has(origin)) {
     return jsonResponse(403, { error: "Origin not allowed." }, {});
   }
 
-  // Fail-closed cryptographic authentication check
-  const auth = await checkAuth(request, env, deps);
-  if (!auth.ok) {
-    return jsonResponse(auth.status, { error: auth.message }, corsHeaders);
+  // Fail-closed deployment protection & preview check
+  const protection = checkProtection(request, env);
+  if (!protection.ok) {
+    return jsonResponse(protection.status, { error: protection.message }, corsHeaders);
   }
 
-  // Rate limiting (Cloudflare binding when configured; per-isolate fallback otherwise)
-  const clientIp = getClientIp(request);
-  if (env.RATE_LIMITER) {
-    const { success } = await env.RATE_LIMITER.limit({ key: clientIp });
-    if (!success) {
-      return jsonResponse(
-        429,
-        { error: "Too many extraction requests. Please wait and try again." },
-        corsHeaders,
-        { "Retry-After": "60" }
-      );
-    }
-  } else {
-    const limiter = deps.rateLimiter ?? DEFAULT_RATE_LIMITER;
-    const rate = limiter.check(clientIp, deps.now ? deps.now() : Date.now());
-    if (!rate.allowed) {
-      return jsonResponse(
-        429,
-        { error: "Too many extraction requests. Please wait and try again." },
-        corsHeaders,
-        { "Retry-After": String(rate.retryAfterSeconds) }
-      );
-    }
+  // Best-effort per-instance rate limiting keyed by Vercel's trusted client IP
+  const clientIp = getTrustedClientIp(request);
+  const limiter = deps.rateLimiter ?? DEFAULT_RATE_LIMITER;
+  const rate = limiter.check(clientIp, deps.now ? deps.now() : Date.now());
+  if (!rate.allowed) {
+    return jsonResponse(
+      429,
+      { error: "Too many extraction requests. Please wait and try again." },
+      corsHeaders,
+      { "Retry-After": String(rate.retryAfterSeconds) }
+    );
   }
 
   // Early Content-Length check
@@ -402,6 +370,7 @@ export async function handleRequest(
       model: env.GEMINI_MODEL || DEFAULT_MODEL,
       pdfBytes: bytes,
       fetchImpl: deps.fetchImpl,
+      signal: request.signal,
     });
 
     const normalized = normalizeExtractionPayload(
@@ -431,9 +400,3 @@ export async function handleRequest(
     );
   }
 }
-
-export default {
-  async fetch(request: Request, env: WorkerEnv): Promise<Response> {
-    return handleRequest(request, env);
-  },
-};
