@@ -4,6 +4,7 @@ export interface GeminiExtractOptions {
   pdfBytes: Uint8Array;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 export class GeminiUpstreamError extends Error {
@@ -114,7 +115,9 @@ export async function callGeminiPdfExtraction(
       "x-goog-api-key": options.apiKey,
     },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(options.timeoutMs ?? 25_000),
+    signal: options.signal
+      ? AbortSignal.any([options.signal, AbortSignal.timeout(options.timeoutMs ?? 25_000)])
+      : AbortSignal.timeout(options.timeoutMs ?? 25_000),
   });
 
   if (!response.ok) {

@@ -52,7 +52,7 @@ Kit Forecast serves both the Vite frontend and a Node.js Vercel Function (`/api/
    - `VERCEL_AUTH_PROTECTION_ENABLED` — `true` (set ONLY after Step 2 is verified)
    - `GEMINI_MODEL` — optional, defaults to `gemini-3.5-flash-lite`
    - Leave `ALLOW_PREVIEW_EXTRACT` unset/`false` and leave `EXTRACT_AUTH_TOKEN` unset unless non-browser CLI access is needed.
-4. **Deploy explicitly** after Mike's approval (e.g., `vercel deploy --prod`), verify an unauthenticated request is redirected to Vercel login, verify an authenticated synthetic PDF extraction (including a ~4 MB synthetic PDF) succeeds, and confirm Gemini AI Studio free-tier quotas.
+4. **Deploy explicitly** after Mike's approval (e.g., `vercel deploy --prod`), verify signed-out visitors are blocked on **every deployment URL** (production domain, custom domains, and unique deployment URLs), test an authenticated synthetic PDF near 4 MB, and confirm Gemini AI Studio free-tier quotas. If Vercel Authentication is ever turned off later, remove `VERCEL_AUTH_PROTECTION_ENABLED` and redeploy first.
 
 ## Local development
 

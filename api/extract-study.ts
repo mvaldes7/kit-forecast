@@ -1,4 +1,4 @@
-import { handleExtractRequest, type ServerEnv } from "../server/extractHandler";
+import { handleExtractRequest, type ServerEnv } from "../server/extractHandler.js";
 
 type GlobalWithProcess = typeof globalThis & {
   process?: { env?: Record<string, string | undefined> };

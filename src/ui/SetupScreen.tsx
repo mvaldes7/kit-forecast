@@ -7,6 +7,7 @@ import {
 } from "../study/extraction";
 import { buildMockLabManualExtraction } from "../study/fictionalExtractionDemo";
 import { isValidIsoDate, parseStudyJsonText } from "../study/parseStudy";
+import { formatExtractionHttpError } from "./extractErrors";
 import {
   MAX_STUDY_UPLOAD_BYTES,
   type EnrollmentParams,
@@ -269,20 +270,7 @@ export function SetupScreen({
       if (requestGenRef.current !== myGen) return;
 
       if (!response.ok) {
-        if (response.status === 401 || response.status === 403) {
-          setPdfError(
-            "Authentication required. If this site is protected by Vercel Authentication, reload the page to sign in, or use the fictional demo / JSON upload."
-          );
-          return;
-        }
-        if (response.status === 429) {
-          setPdfError(
-            payload.error ||
-              "Too many extraction requests or AI quota reached. Wait a minute and try again."
-          );
-          return;
-        }
-        setPdfError(payload.error || `Extraction failed (HTTP ${response.status}). Please try again.`);
+        setPdfError(formatExtractionHttpError(response.status, payload.error));
         return;
       }
 

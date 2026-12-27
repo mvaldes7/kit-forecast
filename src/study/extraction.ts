@@ -1,5 +1,5 @@
-import { parseStudy } from "./parseStudy";
-import type { StudyPlan, StudyValidationError } from "./types";
+import { parseStudy } from "./parseStudy.js";
+import type { StudyPlan, StudyValidationError } from "./types.js";
 
 // 4 MB cap verified at ~4 ms base64 CPU in workerd (well under Workers Free 10 ms CPU & 128 MB RAM limits)
 export const MAX_PDF_UPLOAD_BYTES = 4 * 1024 * 1024;

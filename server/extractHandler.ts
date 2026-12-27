@@ -3,9 +3,9 @@ import {
   isPdfMagicBytes,
   MAX_PDF_UPLOAD_BYTES,
   normalizeExtractionPayload,
-} from "../src/study/extraction";
-import { callGeminiPdfExtraction, GeminiUpstreamError } from "./gemini";
-import { InMemoryRateLimiter } from "./rateLimit";
+} from "../src/study/extraction.js";
+import { callGeminiPdfExtraction, GeminiUpstreamError } from "./gemini.js";
+import { InMemoryRateLimiter } from "./rateLimit.js";
 
 export interface ServerEnv {
   /** Server-side only Gemini API key (NEVER expose with a VITE_ prefix) */
@@ -370,6 +370,7 @@ export async function handleExtractRequest(
       model: env.GEMINI_MODEL || DEFAULT_MODEL,
       pdfBytes: bytes,
       fetchImpl: deps.fetchImpl,
+      signal: request.signal,
     });
 
     const normalized = normalizeExtractionPayload(

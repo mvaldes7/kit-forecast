@@ -427,3 +427,35 @@ describe("Vercel Node.js Function /api/extract-study (fail-closed protection & o
     expect(demo.uncertainFields.length).toBeGreaterThan(0);
   });
 });
+
+describe("Upstream cancellation forwarding", () => {
+  it("forwards request.signal to the upstream Gemini fetch call", async () => {
+    const controller = new AbortController();
+    let seenSignal: AbortSignal | null | undefined;
+
+    const mockFetch: typeof fetch = async (_input, init) => {
+      seenSignal = init?.signal;
+      controller.abort();
+      expect(seenSignal?.aborted).toBe(true);
+      throw new DOMException("Aborted", "AbortError");
+    };
+
+    const form = new FormData();
+    form.append("file", new Blob([FICTIONAL_PDF_BYTES.slice().buffer], { type: "application/pdf" }), "cancel.pdf");
+
+    const req = new Request("https://kit-forecast.vercel.app/api/extract-study", {
+      method: "POST",
+      headers: { origin: "https://kit-forecast.vercel.app" },
+      body: form,
+      signal: controller.signal,
+    });
+
+    const res = await handleExtractRequest(req, VERCEL_PROTECTED_ENV, {
+      fetchImpl: mockFetch,
+      rateLimiter: new InMemoryRateLimiter({ maxRequests: 5, windowMs: 60_000 }),
+    });
+    expect(seenSignal).toBeDefined();
+    expect(seenSignal?.aborted).toBe(true);
+    expect(res.status).toBe(502);
+  });
+});
