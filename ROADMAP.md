@@ -1,0 +1,96 @@
+# Roadmap
+
+Every feature, bug fix and audit finding goes here with its status, in the same PR or before work starts, and is marked done when it ships. Source plan: `docs/scope.md`.
+
+Product name: **Kit Forecast** (repo `mvaldes7/sample-simulator`).
+
+## Status legend
+
+Statuses: **Planned**, **In progress**, **In review**, **Done**, **Blocked**, **Dropped**.
+
+"Done" means shipped: merged, and deployed where a deploy applies. A feature PR marks its completed items Done directly in this file, so Plane syncs them to Done on merge. Production deploy-log entries are folded into the next regular PR rather than a standalone deploy-log PR.
+
+Items marked **Proposed** are ideas that Mike has not decided on yet.
+
+## Current state (Dec 27, 2026)
+
+- **Repo:** private `mvaldes7/sample-simulator`, created Dec 27, 2026, with minimal README on `main`. No license.
+- **Build:** First version of Kit Forecast implemented in PR #1 with fictional study AURORA-301, pure TypeScript forecast and Monte Carlo simulation engine, interactive timeline/flow/inspector UI, unit tests, and GitHub Actions CI.
+- **Deployment:** none. No hosting project exists, and any hosting resource or deploy needs Mike's explicit approval.
+- **Plane:** project "Sample Simulator" in workspace `miggys-projects`.
+
+## M0 Setup
+
+| ID | Task | Output | Status |
+|---|---|---|---|
+| M0-1 | Mike approves creating private repo `mvaldes7/sample-simulator` and having Builder start the first version with a fictional study | Approval | Done (approved Dec 27, 2026: "Approve creating a private GitHub repo mvaldes7/sample-simulator and having Builder start the first version with a fictional study") |
+| M0-2 | Create private repo `mvaldes7/sample-simulator`; README on `main` | Repo | Done |
+| M0-3 | Add `docs/scope.md` and `ROADMAP.md` | Docs | Done |
+| M0-4 | Scaffold Vite, React and TypeScript app with plain CSS; static client-side, no backend; lint, typecheck, tests and build checks | App scaffold | Done |
+
+## M1 First version: study plan
+
+| ID | Task | Output | Status |
+|---|---|---|---|
+| M1-1 | Fictional study in structured JSON: visits, day offsets, tube codes, tubes per visit, storage conditions, stability windows, and routes to all planned destinations | Study file | Done |
+| M1-2 | Upload or edit the study file in the app, with validation and clear error messages | Feature | Done |
+| M1-3 | Track original tubes separately from aliquots; a loss before splitting affects all downstream aliquots, and a later loss affects only that aliquot | Model | Done |
+
+## M2 First version: enrollment and forecast
+
+| ID | Task | Output | Status |
+|---|---|---|---|
+| M2-1 | Enrollment inputs: number of subjects, sites, start date, duration, and optional screening failures and dropouts | Feature | Done |
+| M2-2 | Forecast projected collections by week, site, tube code and destination | Feature | Done |
+
+## M3 First version: loss simulation
+
+| ID | Task | Output | Status |
+|---|---|---|---|
+| M3-1 | Seeded Monte Carlo simulation of the sample journey from collection through processing, storage, shipping and receipt | Simulation engine | Done |
+| M3-2 | Editable probabilities for missed collection, improper storage, loss in transit, destruction and stability expiry, labeled as assumptions | Feature | Done |
+| M3-3 | Show the median and the 10th to 90th percentile range for simulation outputs | Feature | Done |
+| M3-4 | Model stability-window expiry using study stability hours and transit/processing dwell times instead of a flat probability | Simulation enhancement | Planned |
+
+## M4 First version: visualization
+
+| ID | Task | Output | Status |
+|---|---|---|---|
+| M4-1 | Weekly timeline switchable between tube codes and destinations | Feature | Done |
+| M4-2 | Visual flow of samples from collection through shipment to all planned destinations | Feature | Done |
+| M4-3 | Play, pause and scrub through time; inspect a sample or shipment to see what happened to it | Feature | Done |
+
+## M5 First version: review and release
+
+| ID | Task | Output | Status |
+|---|---|---|---|
+| M5-1 | Review of the first-version PR (Architect review and QA testing, on Mike's go-ahead) and Mike's merge decision | Review | Planned |
+| M5-2 | Decide hosting and deploy the first version, only with Mike's explicit approval (see OQ-2) | Deployment | Planned |
+| M5-3 | Address all 9 PR #1 QA findings (whole-study labels, stability hint wording, planned timeline wording, numeric input buffering, modal focus trap/restore, 44px mobile targets, direct whole-tube flow lane + scroll hints, destination shipment filter including inbound batches, and edge cases) | QA fixes | Done |
+
+## M6 Later: AI import of study documents
+
+| ID | Task | Output | Status |
+|---|---|---|---|
+| M6-1 | Import a lab manual, protocol or other study document and extract the sample routing plan into the study file format | Feature | Planned |
+| M6-2 | User review and correction of extracted data before running the simulation, with extracted values citing their source pages | Feature | Planned |
+| M6-3 | Two-stage AI import workflow: first screen accepts lab manual upload and enrollment specs with a submit button opening the second-screen simulator, where enrollment controls remain adjustable | Feature | Planned |
+
+## M7 Proposed future ideas
+
+| ID | Task | Output | Status |
+|---|---|---|---|
+| M7-1 | Proposed: CSV export of forecasts and simulation results | Feature | Planned (proposed) |
+| M7-2 | Proposed: compare scenarios, such as different enrollment speeds or loss assumptions | Feature | Planned (proposed) |
+| M7-3 | Proposed: optional recollection when a lost sample can be redrawn under the protocol | Feature | Planned (proposed) |
+| M7-4 | Proposed: calibrate loss rates from a team's historical data instead of default assumptions | Feature | Planned (proposed) |
+
+## Open questions for Mike (from `docs/scope.md` section 9)
+
+| ID | Question | Status |
+|---|---|---|
+| OQ-1 | Final product name (currently the working name "Sample Simulator") | Done (resolved Dec 27, 2026: **Kit Forecast**) |
+| OQ-2 | Whether and where to host the app, and whether it stays private or becomes a public portfolio piece | Planned |
+| OQ-3 | Default loss probabilities for the fictional study, presented as fictional assumptions | Planned |
+| OQ-4 | Which proposed future ideas (M7) to take on, and in what order | Planned |
+| OQ-5 | For AI import later: which free model or service to use, and how uploaded documents are handled without sending confidential files anywhere | Planned |

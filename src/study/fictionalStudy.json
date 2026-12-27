@@ -1,0 +1,347 @@
+{
+  "schemaVersion": 1,
+  "studyCode": "AURORA-301",
+  "title": "Fictional Phase III Oncology Biomarker Study",
+  "isFictional": true,
+  "description": "Fictional clinical trial sample plan illustrating primary tube collection across clinical sites, central lab accessioning and aliquoting, and multi-destination specialty lab routing. All protocol details and loss rates are synthetic examples.",
+  "centralLabName": "Central Lab Hub (Chicago)",
+  "destinations": [
+    {
+      "id": "central-safety",
+      "name": "Central Safety & Chemistry Lab",
+      "shortName": "Central Safety",
+      "role": "Hematology, clinical chemistry, and safety panels",
+      "location": "Chicago, IL"
+    },
+    {
+      "id": "specialty-biomarker",
+      "name": "Specialty Genomics & ctDNA Lab",
+      "shortName": "Biomarker Lab",
+      "role": "Circulating tumor DNA and RNA expression assays",
+      "location": "Cambridge, MA"
+    },
+    {
+      "id": "pk-bioanalytical",
+      "name": "Bioanalytical PK & ADA Lab",
+      "shortName": "PK / ADA Lab",
+      "role": "Pharmacokinetics and anti-drug antibody assays",
+      "location": "Raleigh, NC"
+    },
+    {
+      "id": "biorepository",
+      "name": "Central Biorepository Archive",
+      "shortName": "Biorepository",
+      "role": "Long-term −80 °C exploratory retention aliquots",
+      "location": "Indianapolis, IN"
+    }
+  ],
+  "tubeTypes": [
+    {
+      "code": "EDTA-4ML",
+      "label": "K2-EDTA Lavender 4 mL",
+      "volumeMl": 4,
+      "matrix": "Whole blood / plasma",
+      "defaultStorage": "refrigerated",
+      "defaultStabilityHours": 48
+    },
+    {
+      "code": "SST-8ML",
+      "label": "Serum Separator Gold 8.5 mL",
+      "volumeMl": 8.5,
+      "matrix": "Serum",
+      "defaultStorage": "frozen_20",
+      "defaultStabilityHours": 168
+    },
+    {
+      "code": "STRECK-10ML",
+      "label": "Streck Cell-Free DNA 10 mL",
+      "volumeMl": 10,
+      "matrix": "Whole blood (cfDNA)",
+      "defaultStorage": "ambient",
+      "defaultStabilityHours": 72
+    },
+    {
+      "code": "PAX-2.5ML",
+      "label": "PAXgene Blood RNA 2.5 mL",
+      "volumeMl": 2.5,
+      "matrix": "Stabilized whole blood RNA",
+      "defaultStorage": "ultra_low_80",
+      "defaultStabilityHours": 336
+    }
+  ],
+  "visits": [
+    {
+      "id": "SCR",
+      "name": "Screening",
+      "dayOffset": -14,
+      "isScreening": true,
+      "collections": [
+        {
+          "tubeCode": "EDTA-4ML",
+          "tubesPerVisit": 1,
+          "storageCondition": "refrigerated",
+          "stabilityHours": 48,
+          "routing": {
+            "mode": "direct",
+            "destinationId": "central-safety"
+          }
+        },
+        {
+          "tubeCode": "SST-8ML",
+          "tubesPerVisit": 1,
+          "storageCondition": "frozen_20",
+          "stabilityHours": 168,
+          "routing": {
+            "mode": "split",
+            "aliquots": [
+              {
+                "id": "chem",
+                "label": "Chemistry serum aliquot",
+                "destinationId": "central-safety",
+                "volumeMl": 2,
+                "storageOverride": "refrigerated",
+                "stabilityHoursOverride": 72
+              },
+              {
+                "id": "archive",
+                "label": "Baseline retention serum",
+                "destinationId": "biorepository",
+                "volumeMl": 1.5,
+                "storageOverride": "ultra_low_80",
+                "stabilityHoursOverride": 720
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "C1D1",
+      "name": "Baseline (C1D1)",
+      "dayOffset": 1,
+      "isScreening": false,
+      "collections": [
+        {
+          "tubeCode": "EDTA-4ML",
+          "tubesPerVisit": 2,
+          "storageCondition": "refrigerated",
+          "stabilityHours": 48,
+          "routing": {
+            "mode": "split",
+            "aliquots": [
+              {
+                "id": "cbc",
+                "label": "Hematology panel",
+                "destinationId": "central-safety",
+                "volumeMl": 1.5
+              },
+              {
+                "id": "pk",
+                "label": "Pre-dose PK plasma",
+                "destinationId": "pk-bioanalytical",
+                "volumeMl": 1.2,
+                "storageOverride": "frozen_20",
+                "stabilityHoursOverride": 168
+              }
+            ]
+          }
+        },
+        {
+          "tubeCode": "STRECK-10ML",
+          "tubesPerVisit": 1,
+          "storageCondition": "ambient",
+          "stabilityHours": 72,
+          "routing": {
+            "mode": "direct",
+            "destinationId": "specialty-biomarker"
+          }
+        },
+        {
+          "tubeCode": "PAX-2.5ML",
+          "tubesPerVisit": 1,
+          "storageCondition": "ultra_low_80",
+          "stabilityHours": 336,
+          "routing": {
+            "mode": "split",
+            "aliquots": [
+              {
+                "id": "rna",
+                "label": "RNA expression assay",
+                "destinationId": "specialty-biomarker",
+                "volumeMl": 1.2
+              },
+              {
+                "id": "repo",
+                "label": "Exploratory RNA archive",
+                "destinationId": "biorepository",
+                "volumeMl": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "C2D1",
+      "name": "Cycle 2 Day 1",
+      "dayOffset": 29,
+      "isScreening": false,
+      "collections": [
+        {
+          "tubeCode": "EDTA-4ML",
+          "tubesPerVisit": 1,
+          "storageCondition": "refrigerated",
+          "stabilityHours": 48,
+          "routing": {
+            "mode": "split",
+            "aliquots": [
+              {
+                "id": "cbc",
+                "label": "Safety hematology",
+                "destinationId": "central-safety",
+                "volumeMl": 1.5
+              },
+              {
+                "id": "pk",
+                "label": "Cycle 2 trough PK plasma",
+                "destinationId": "pk-bioanalytical",
+                "volumeMl": 1.2,
+                "storageOverride": "frozen_20",
+                "stabilityHoursOverride": 168
+              }
+            ]
+          }
+        },
+        {
+          "tubeCode": "SST-8ML",
+          "tubesPerVisit": 1,
+          "storageCondition": "frozen_20",
+          "stabilityHours": 168,
+          "routing": {
+            "mode": "split",
+            "aliquots": [
+              {
+                "id": "chem",
+                "label": "Safety chemistry",
+                "destinationId": "central-safety",
+                "volumeMl": 2
+              },
+              {
+                "id": "ada",
+                "label": "Immunogenicity ADA serum",
+                "destinationId": "pk-bioanalytical",
+                "volumeMl": 1
+              },
+              {
+                "id": "repo",
+                "label": "Retention serum",
+                "destinationId": "biorepository",
+                "volumeMl": 1,
+                "storageOverride": "ultra_low_80"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "C4D1",
+      "name": "Cycle 4 Day 1",
+      "dayOffset": 85,
+      "isScreening": false,
+      "collections": [
+        {
+          "tubeCode": "STRECK-10ML",
+          "tubesPerVisit": 1,
+          "storageCondition": "ambient",
+          "stabilityHours": 72,
+          "routing": {
+            "mode": "direct",
+            "destinationId": "specialty-biomarker"
+          }
+        },
+        {
+          "tubeCode": "SST-8ML",
+          "tubesPerVisit": 1,
+          "storageCondition": "frozen_20",
+          "stabilityHours": 168,
+          "routing": {
+            "mode": "split",
+            "aliquots": [
+              {
+                "id": "chem",
+                "label": "Safety chemistry",
+                "destinationId": "central-safety",
+                "volumeMl": 2
+              },
+              {
+                "id": "ada",
+                "label": "Cycle 4 ADA serum",
+                "destinationId": "pk-bioanalytical",
+                "volumeMl": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "EOT",
+      "name": "End of treatment",
+      "dayOffset": 169,
+      "isScreening": false,
+      "collections": [
+        {
+          "tubeCode": "EDTA-4ML",
+          "tubesPerVisit": 1,
+          "storageCondition": "refrigerated",
+          "stabilityHours": 48,
+          "routing": {
+            "mode": "direct",
+            "destinationId": "central-safety"
+          }
+        },
+        {
+          "tubeCode": "PAX-2.5ML",
+          "tubesPerVisit": 1,
+          "storageCondition": "ultra_low_80",
+          "stabilityHours": 336,
+          "routing": {
+            "mode": "split",
+            "aliquots": [
+              {
+                "id": "rna",
+                "label": "EOT RNA expression",
+                "destinationId": "specialty-biomarker",
+                "volumeMl": 1.2
+              },
+              {
+                "id": "repo",
+                "label": "EOT retention archive",
+                "destinationId": "biorepository",
+                "volumeMl": 1
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "defaultEnrollment": {
+    "subjectCount": 48,
+    "siteCount": 6,
+    "startDate": "2027-01-04",
+    "enrollmentWeeks": 12,
+    "screeningFailureRate": 0.15,
+    "dropoutRate": 0.12
+  },
+  "defaultAssumptions": {
+    "seed": 20261227,
+    "iterations": 200,
+    "missedCollection": 0.025,
+    "improperStorage": 0.015,
+    "transitLoss": 0.012,
+    "destruction": 0.008,
+    "stabilityExpiry": 0.015
+  }
+}

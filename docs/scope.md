@@ -1,0 +1,136 @@
+# Kit Forecast: scope
+
+Prepared Dec 27, 2026 (America/Los_Angeles) for the private repo `mvaldes7/sample-simulator`. Repo path: `docs/scope.md`. The working roadmap is `ROADMAP.md` at the repo root.
+
+Product name: **Kit Forecast** (chosen by Mike Dec 27, 2026; repository name remains `mvaldes7/sample-simulator` for now).
+
+## 1. Summary
+
+Kit Forecast is a sample forecasting and simulation tool for clinical trial logistics. A study team loads a study's sample plan (visits, tube codes, storage rules and routing), enters its enrollment plan, and sees how many samples will be collected, when, of which tube codes, and where they are headed. It then runs a seeded Monte Carlo simulation that follows samples from collection at the site through processing, storage, shipping and receipt at every planned destination, and shows how many usable samples each destination is likely to receive, as a median and a range.
+
+The first version uses one fictional study in a structured JSON file. AI import of lab manuals and protocols comes later.
+
+## 2. Why this project
+
+- Mike wants a project in the clinical trial and healthtech space that he would enjoy building, with a stronger portfolio as a side benefit.
+- Mike's direction, in his words: "I like your idea of simulated sames from collection through shipment to all planned destinations. Perhaps a user can import a lab manual or another study doc that outlines the routing plan of all samples, and then based on the parameters of how many subjects are to be enrolled, we can project out how many samples will be collected when, of what tube codes, and a margin of error calculation based on issues like missing in transit, destroyed, improperly stored, etc."
+- Mike found a checklist-style idea bland, so the product leads with a visual, interactive simulation rather than a list of tasks.
+
+## 3. Users
+
+- **Central labs and the teams that work with them:** want to know how many samples and tubes to expect, by week, tube code and destination, and how many are likely to arrive usable, so they can plan kit supply, capacity and staffing.
+- **Clinical trial sites:** want to see what they will collect at each visit, how samples are processed and routed, and where losses tend to happen.
+
+Both groups look at the same study plan from different ends of the sample journey.
+
+## 4. Goals
+
+1. Turn a study's sample and routing plan plus an enrollment plan into a week-by-week forecast of collections by site, tube code and destination.
+2. Model the real sample journey, including tubes that are split into aliquots sent to different destinations.
+3. Estimate losses with a range, not a single flat margin, and make every loss probability visible and editable.
+4. Make the journey visible and explorable: a timeline, a flow view, and the ability to play, pause, scrub and inspect individual samples and shipments.
+5. Keep the product honest: synthetic data only, and assumptions labeled as assumptions.
+
+## 5. Non-goals (for now)
+
+- No real patient data, no real study data, and no employer-confidential data.
+- No backend, accounts, database or server-side storage in the first version.
+- No AI extraction in the first version.
+- Not a validated system and not intended for regulated use; results are planning estimates based on user-set assumptions.
+- No paid services. Free tiers only.
+
+## 6. First version
+
+### 6.1 Study plan input
+
+- One fictional study supplied as structured JSON (`schemaVersion: 1`).
+- The user can upload a study file or edit it in the app. The file is validated, and validation errors are shown clearly with field paths while keeping the last valid study active.
+- The study plan describes:
+  - visits and their day offsets (negative offsets allowed for screening)
+  - tube codes and the number of tubes per visit
+  - storage conditions
+  - stability windows
+  - routes to all planned destinations, including how tubes are split into aliquots
+
+### 6.2 Tubes and aliquots
+
+- Original tubes and the aliquots made from them are tracked separately, so collections are not overcounted.
+- A loss before splitting (for example, a tube destroyed or lost before it is aliquoted) affects every downstream aliquot and destination.
+- A loss after splitting affects only that aliquot.
+
+### 6.3 Enrollment inputs
+
+- Number of subjects (target enrolled subjects)
+- Number of sites
+- Enrollment start date
+- Enrollment duration
+- Optional screening failure rate
+- Optional dropout rate
+
+### 6.4 Forecast
+
+- The app combines the enrollment schedule with the visit schedule using UTC calendar dates and integer day offsets.
+- Output: projected collections by week, by site, by tube code and by destination.
+
+### 6.5 Loss simulation
+
+- Seeded Monte Carlo: the study is simulated many times with deterministic random draws derived from seed, iteration, entity ID and event, so the same seed reproduces the same results.
+- Editable probabilities for:
+  - missed collection
+  - improper storage
+  - loss in transit (applied per shipment so all items in a lost shipment fail together)
+  - destruction
+  - stability expiry (applied as a flat probability pre-split and post-split in v1; study stability hours are displayed as metadata, with stability-hour-driven simulation planned later)
+- Every probability is labeled as a fictional assumption until a team supplies its own data.
+- Results show the median and the 10th to 90th percentile range across simulated runs for tubes collected, shipments, and usable samples received at each destination.
+
+### 6.6 Visualization
+
+- A weekly timeline that can switch between grouping by tube code (original primary tubes) and grouping by destination (destination items / aliquots), plus an accessible table alternative.
+- A visual flow of samples from collection through processing and shipment to each destination.
+- Playback controls: play, pause and scrub through time, driven from a single precomputed trace.
+- Inspect a sample or shipment to see its lineage and what happened to it.
+
+### 6.7 Stack
+
+- Vite, React and TypeScript, with plain CSS.
+- Static, client-side app with no backend.
+- Hosting is not decided. Any hosting project or deploy needs Mike's explicit approval.
+
+## 7. Later
+
+### 7.1 AI import of study documents and two-stage workflow (planned)
+
+- Import a lab manual, protocol or other study document that outlines the sample routing plan.
+- AI extracts visits, tube codes, storage conditions, stability windows and routes into the shared `schemaVersion: 1` study file format.
+- **Two-stage user flow:** the first screen accepts the lab manual upload and enrollment specs, and a submit button opens the second screen (the simulator), where enrollment controls remain available for adjustments.
+- The user reviews and corrects the extracted data before running the simulation.
+- Extracted values cite the source pages they came from.
+
+### 7.2 Proposed future ideas (not yet decided)
+
+These are proposals only and need Mike's decision before any work starts:
+
+- **CSV export** of forecasts and simulation results.
+- **Compare scenarios**, for example different enrollment speeds or loss assumptions side by side.
+- **Optional recollection**, where a lost sample can be redrawn when the protocol allows it (some samples, such as a baseline draw, cannot simply be repeated).
+- **Calibrate loss rates from historical data**, replacing default assumptions with rates derived from a team's own past studies.
+
+## 8. Constraints and working rules
+
+- Synthetic data only for now. No real patient data and no employer-confidential data.
+- Free tiers only.
+- The repo is private and has no license.
+- No secrets in chat, files or the repo.
+- Every merge, deploy, migration, data change, settings change or new resource needs Mike's explicit approval, each time.
+- Feature PRs mark completed items Done directly in `ROADMAP.md`, so Plane syncs them to Done on merge. Production deploy-log entries are folded into the next regular PR rather than a standalone deploy-log PR.
+
+## 9. Open questions for Mike
+
+| ID | Question | Resolution |
+|---|---|---|
+| OQ-1 | Final product name (previously working name "Sample Simulator"). | Resolved Dec 27, 2026: **Kit Forecast** (repo name remains `mvaldes7/sample-simulator` for now). |
+| OQ-2 | Whether and where to host the app, and whether it stays private or becomes a public portfolio piece. Any hosting resource or deploy needs approval. | Open |
+| OQ-3 | Default loss probabilities for the fictional study. These should be clearly fictional assumptions, not presented as industry figures. | Open |
+| OQ-4 | Which proposed future ideas (section 7.2) to take on, and in what order. | Open |
+| OQ-5 | For AI import later: which free model or service to use, and how uploaded documents are handled without sending confidential files anywhere. | Open |

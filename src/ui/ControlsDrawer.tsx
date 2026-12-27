@@ -1,0 +1,435 @@
+import { useEffect, useState } from "react";
+import type { ForecastResult } from "../engine/forecast";
+import type { EnrollmentParams, LossAssumptions } from "../study/types";
+import { formatInt } from "./format";
+
+interface ControlsDrawerProps {
+  enrollment: EnrollmentParams;
+  assumptions: LossAssumptions;
+  forecast: ForecastResult | null;
+  open: boolean;
+  onChangeEnrollment: (patch: Partial<EnrollmentParams>) => void;
+  onChangeAssumptions: (patch: Partial<LossAssumptions>) => void;
+}
+
+interface BufferedNumberInputProps {
+  id: string;
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  integer?: boolean;
+  className?: string;
+  onCommit: (val: number) => void;
+}
+
+/**
+ * Allows clearing and typing freely without inserting replacement values mid-edit.
+ * Out-of-range values show an inline message instead of silently clamping while typing;
+ * on blur, invalid/empty drafts restore the last valid value or clamp with range guidance.
+ */
+function BufferedNumberInput({
+  id,
+  label,
+  value,
+  min,
+  max,
+  step = 1,
+  integer = true,
+  className = "number-input",
+  onCommit,
+}: BufferedNumberInputProps) {
+  const [text, setText] = useState<string>(String(value));
+  const [focused, setFocused] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!focused) {
+      setText(String(value));
+      setError(null);
+    }
+  }, [value, focused]);
+
+  const handleChange = (raw: string) => {
+    setText(raw);
+    const trimmed = raw.trim();
+    if (trimmed === "") {
+      setError(`Enter a value between ${min} and ${max}.`);
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) {
+      setError(`Enter a valid number between ${min} and ${max}.`);
+      return;
+    }
+    if (parsed < min || parsed > max) {
+      setError(`Must be between ${min} and ${max}.`);
+      return;
+    }
+    setError(null);
+    onCommit(integer ? Math.round(parsed) : parsed);
+  };
+
+  const handleBlur = () => {
+    setFocused(false);
+    const trimmed = text.trim();
+    const parsed = Number(trimmed);
+    if (trimmed === "" || !Number.isFinite(parsed)) {
+      setText(String(value));
+      setError(null);
+      return;
+    }
+    if (parsed < min || parsed > max) {
+      const clamped = Math.max(min, Math.min(max, integer ? Math.round(parsed) : parsed));
+      onCommit(clamped);
+      setText(String(clamped));
+      setError(null);
+      return;
+    }
+    const finalVal = integer ? Math.round(parsed) : parsed;
+    onCommit(finalVal);
+    setText(String(finalVal));
+    setError(null);
+  };
+
+  return (
+    <div className="field-group">
+      <label htmlFor={id} className="field-label">
+        {label}
+      </label>
+      <input
+        id={id}
+        type="number"
+        inputMode={integer ? "numeric" : "decimal"}
+        min={min}
+        max={max}
+        step={step}
+        value={text}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? `${id}-err` : undefined}
+        onFocus={() => setFocused(true)}
+        onChange={(e) => handleChange(e.target.value)}
+        onBlur={handleBlur}
+        className={className}
+      />
+      {error ? (
+        <p id={`${id}-err`} className="field-error" role="status" aria-live="polite">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+interface PercentInputProps {
+  id: string;
+  label: string;
+  hint: string;
+  value: number; // 0..1
+  maxPct?: number;
+  sliderMaxPct?: number;
+  onChange: (val: number) => void;
+}
+
+function PercentInput({
+  id,
+  label,
+  hint,
+  value,
+  maxPct = 100,
+  sliderMaxPct,
+  onChange,
+}: PercentInputProps) {
+  const pct = Math.round(value * 1000) / 10;
+  const [text, setText] = useState<string>(String(pct));
+  const [focused, setFocused] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!focused) {
+      setText(String(pct));
+      setError(null);
+    }
+  }, [pct, focused]);
+
+  const effectiveSliderMax = sliderMaxPct ?? Math.min(maxPct, 50);
+
+  const handleNumberChange = (raw: string) => {
+    setText(raw);
+    const trimmed = raw.trim();
+    if (trimmed === "") {
+      setError(`Enter 0–${maxPct}%.`);
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > maxPct) {
+      setError(`Must be between 0% and ${maxPct}%.`);
+      return;
+    }
+    setError(null);
+    onChange(parsed / 100);
+  };
+
+  const handleNumberBlur = () => {
+    setFocused(false);
+    const trimmed = text.trim();
+    const parsed = Number(trimmed);
+    if (trimmed === "" || !Number.isFinite(parsed)) {
+      setText(String(pct));
+      setError(null);
+      return;
+    }
+    const clamped = Math.max(0, Math.min(maxPct, Math.round(parsed * 10) / 10));
+    onChange(clamped / 100);
+    setText(String(clamped));
+    setError(null);
+  };
+
+  return (
+    <div className="field-group">
+      <div className="field-label-row">
+        <label htmlFor={id} className="field-label">
+          {label}
+        </label>
+        <span className="field-value tabular-nums">{pct.toFixed(1)}%</span>
+      </div>
+      <div className="slider-number-row">
+        <input
+          id={`${id}-range`}
+          type="range"
+          min={0}
+          max={effectiveSliderMax}
+          step={0.5}
+          value={Math.min(pct, effectiveSliderMax)}
+          onChange={(e) => onChange(Number(e.target.value) / 100)}
+          aria-label={`${label} slider`}
+          className="field-range"
+        />
+        <input
+          id={id}
+          type="number"
+          inputMode="decimal"
+          min={0}
+          max={maxPct}
+          step={0.5}
+          value={text}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? `${id}-err` : undefined}
+          onFocus={() => setFocused(true)}
+          onChange={(e) => handleNumberChange(e.target.value)}
+          onBlur={handleNumberBlur}
+          className="number-input number-input-sm"
+        />
+      </div>
+      {error ? (
+        <p id={`${id}-err`} className="field-error" role="status" aria-live="polite">
+          {error}
+        </p>
+      ) : null}
+      <p className="field-hint">{hint}</p>
+    </div>
+  );
+}
+
+export function ControlsDrawer({
+  enrollment,
+  assumptions,
+  forecast,
+  open,
+  onChangeEnrollment,
+  onChangeAssumptions,
+}: ControlsDrawerProps) {
+  return (
+    <aside
+      id="controls-panel"
+      className={`controls-panel ${open ? "is-open" : ""}`}
+      aria-label="Enrollment and simulation parameters"
+    >
+      <section className="card">
+        <h2 className="card-title">Enrollment plan</h2>
+        <p className="card-subtitle">
+          Adjust subjects, sites, schedule, and attrition to update the weekly forecast.
+        </p>
+
+        <div className="fields-stack">
+          <div className="field-row-2">
+            <BufferedNumberInput
+              id="inp-subjects"
+              label="Enrolled subjects"
+              value={enrollment.subjectCount}
+              min={1}
+              max={500}
+              onCommit={(n) => onChangeEnrollment({ subjectCount: n })}
+            />
+
+            <BufferedNumberInput
+              id="inp-sites"
+              label="Clinical sites"
+              value={enrollment.siteCount}
+              min={1}
+              max={50}
+              onCommit={(n) => onChangeEnrollment({ siteCount: n })}
+            />
+          </div>
+
+          <div className="field-row-2">
+            <div className="field-group">
+              <label htmlFor="inp-start" className="field-label">
+                Start date (UTC)
+              </label>
+              <input
+                id="inp-start"
+                type="date"
+                value={enrollment.startDate}
+                onChange={(e) => {
+                  if (/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) {
+                    onChangeEnrollment({ startDate: e.target.value });
+                  }
+                }}
+                className="text-input"
+              />
+            </div>
+
+            <BufferedNumberInput
+              id="inp-weeks"
+              label="Enrollment (weeks)"
+              value={enrollment.enrollmentWeeks}
+              min={1}
+              max={104}
+              onCommit={(n) => onChangeEnrollment({ enrollmentWeeks: n })}
+            />
+          </div>
+
+          <PercentInput
+            id="inp-sf"
+            label="Screening failure rate"
+            hint={
+              forecast
+                ? `Adds ${formatInt(forecast.screenFailedSubjectCount)} screened-only subjects for screening visits (0–90%).`
+                : "Adds extra screened subjects who attend screening visits only (0–90%)."
+            }
+            value={enrollment.screeningFailureRate}
+            maxPct={90}
+            sliderMaxPct={90}
+            onChange={(v) => onChangeEnrollment({ screeningFailureRate: v })}
+          />
+
+          <PercentInput
+            id="inp-dropout"
+            label="Study dropout rate"
+            hint={
+              forecast
+                ? `${formatInt(forecast.dropoutSubjectCount)} enrolled subjects stop before later visits (0–90%).`
+                : "Stops affected subjects from attending later visits (0–90%)."
+            }
+            value={enrollment.dropoutRate}
+            maxPct={90}
+            sliderMaxPct={90}
+            onChange={(v) => onChangeEnrollment({ dropoutRate: v })}
+          />
+        </div>
+      </section>
+
+      <section className="card">
+        <div className="assumptions-heading-row">
+          <h2 className="card-title">Loss assumptions</h2>
+          <span className="badge badge-warn">Example assumptions</span>
+        </div>
+        <p className="card-subtitle">
+          Default probabilities are fictional examples, not industry benchmarks. Replace them with
+          your team’s historical rates.
+        </p>
+
+        <div className="fields-stack">
+          <PercentInput
+            id="inp-missed"
+            label="Missed collection"
+            hint="Site-level pre-split loss. Cascades to all aliquots on split tubes."
+            value={assumptions.missedCollection}
+            onChange={(v) => onChangeAssumptions({ missedCollection: v })}
+          />
+          <PercentInput
+            id="inp-storage"
+            label="Improper storage"
+            hint="Applied pre-split at site and post-split per aliquot."
+            value={assumptions.improperStorage}
+            onChange={(v) => onChangeAssumptions({ improperStorage: v })}
+          />
+          <PercentInput
+            id="inp-transit"
+            label="Loss in transit (per shipment)"
+            hint="Drawn once per weekly shipment; all items in a lost shipment fail together."
+            value={assumptions.transitLoss}
+            onChange={(v) => onChangeAssumptions({ transitLoss: v })}
+          />
+          <PercentInput
+            id="inp-destroyed"
+            label="Destruction / damage"
+            hint="Applied pre-split on primary tubes and post-split on aliquots."
+            value={assumptions.destruction}
+            onChange={(v) => onChangeAssumptions({ destruction: v })}
+          />
+          <PercentInput
+            id="inp-stability"
+            label="Stability-window expiry"
+            hint="Flat probability applied pre-split and post-split regardless of study stability hours (stability windows are displayed as metadata only in v1)."
+            value={assumptions.stabilityExpiry}
+            onChange={(v) => onChangeAssumptions({ stabilityExpiry: v })}
+          />
+
+          <div className="field-row-2">
+            <BufferedNumberInput
+              id="inp-seed"
+              label="Random seed"
+              value={assumptions.seed}
+              min={0}
+              max={2147483647}
+              onCommit={(n) => onChangeAssumptions({ seed: n })}
+            />
+
+            <BufferedNumberInput
+              id="inp-iter"
+              label="Monte Carlo runs"
+              value={assumptions.iterations}
+              min={25}
+              max={500}
+              step={25}
+              onCommit={(n) => onChangeAssumptions({ iterations: n })}
+            />
+          </div>
+        </div>
+      </section>
+
+      <details className="card assumptions-details">
+        <summary className="details-summary">Modeling assumptions &amp; rules</summary>
+        <ul className="assumptions-list">
+          <li>
+            <strong>UTC dates:</strong> Visits use integer day offsets in UTC (negative offsets for
+            screening) so daylight saving changes never shift a visit week.
+          </li>
+          <li>
+            <strong>Primary tubes vs. aliquots:</strong> Original collected tubes are counted once
+            at collection; split aliquots are tracked separately with their parent tube ID.
+          </li>
+          <li>
+            <strong>Loss propagation:</strong> Pre-split failures cascade to every child aliquot.
+            Post-split failures affect only that individual aliquot.
+          </li>
+          <li>
+            <strong>Shipment grouping:</strong> Samples batch weekly by site, destination, and week.
+            Transit loss is drawn once per shipment.
+          </li>
+          <li>
+            <strong>Stability windows (v1):</strong> Stability hours from the study plan are shown
+            as sample metadata; stability expiry currently uses the flat probability set above.
+          </li>
+          <li>
+            <strong>Seeded reproducibility:</strong> Random draws are keyed by seed, run, entity ID,
+            and stage, so editing one loss rate does not reshuffle unrelated events.
+          </li>
+        </ul>
+      </details>
+    </aside>
+  );
+}

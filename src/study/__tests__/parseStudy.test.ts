@@ -1,0 +1,69 @@
+import { describe, expect, it } from "vitest";
+import fictionalStudy from "../fictionalStudy.json";
+import { parseStudy, parseStudyJsonText } from "../parseStudy";
+import { MAX_STUDY_UPLOAD_BYTES } from "../types";
+
+describe("parseStudy", () => {
+  it("validates the bundled fictional AURORA-301 study cleanly", () => {
+    const result = parseStudy(fictionalStudy);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.study.studyCode).toBe("AURORA-301");
+      expect(result.study.isFictional).toBe(true);
+      expect(result.study.visits.length).toBeGreaterThanOrEqual(5);
+    }
+  });
+
+  it("reports field-path errors for unknown tube codes, duplicate IDs, and unknown fields", () => {
+    const bad = structuredClone(fictionalStudy) as Record<string, unknown>;
+    bad.unexpectedField = "nope";
+    const visits = bad.visits as Array<{ collections: Array<{ tubeCode: string }> }>;
+    visits[0].collections[0].tubeCode = "MISSING-TUBE";
+    const dests = bad.destinations as Array<{ id: string }>;
+    dests[1].id = dests[0].id;
+
+    const result = parseStudy(bad);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      const paths = result.errors.map((e) => e.path);
+      expect(paths).toContain("unexpectedField");
+      expect(paths).toContain("visits[0].collections[0].tubeCode");
+      expect(paths).toContain("destinations[1].id");
+    }
+  });
+
+  it("rejects probabilities outside [0, 1] and invalid dates", () => {
+    const bad = structuredClone(fictionalStudy);
+    bad.defaultAssumptions.transitLoss = 1.5;
+    bad.defaultEnrollment.startDate = "2027-02-30";
+
+    const result = parseStudy(bad);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      const paths = result.errors.map((e) => e.path);
+      expect(paths).toContain("defaultAssumptions.transitLoss");
+      expect(paths).toContain("defaultEnrollment.startDate");
+    }
+  });
+
+  it("rejects reserved prototype-polluting identifiers such as __proto__", () => {
+    const raw = JSON.stringify(fictionalStudy).replace(
+      '"central-safety"',
+      '"__proto__"'
+    );
+    const result = parseStudyJsonText(raw);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.errors.some((e) => e.path === "destinations[0].id")).toBe(true);
+    }
+  });
+
+  it("rejects oversized JSON uploads over the 512 KB cap", () => {
+    const huge = " ".repeat(MAX_STUDY_UPLOAD_BYTES + 10);
+    const result = parseStudyJsonText(huge);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.errors[0].message).toContain("size limit");
+    }
+  });
+});
