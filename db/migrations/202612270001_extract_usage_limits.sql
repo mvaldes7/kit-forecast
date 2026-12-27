@@ -127,25 +127,18 @@ begin
     return;
   end if;
 
-  -- 2. Lock both rows in consistent order (global, then ip)
-  insert into public.extract_usage_global (day, calls, updated_at)
-    values (v_day, 0, pg_catalog.now())
-    on conflict (day) do nothing;
-  insert into public.extract_usage_ip (day, ip_hash, calls, updated_at)
-    values (v_day, p_ip_hash, 0, pg_catalog.now())
-    on conflict (day, ip_hash) do nothing;
+  -- 2. Read existing counts (defaulting to 0) without inserting any rows yet
+  select coalesce(
+    (select g.calls from public.extract_usage_global g where g.day = v_day),
+    0
+  ) into v_global;
 
-  select g.calls into v_global
-    from public.extract_usage_global g
-    where g.day = v_day
-    for update;
+  select coalesce(
+    (select i.calls from public.extract_usage_ip i where i.day = v_day and i.ip_hash = p_ip_hash),
+    0
+  ) into v_ip;
 
-  select i.calls into v_ip
-    from public.extract_usage_ip i
-    where i.day = v_day and i.ip_hash = p_ip_hash
-    for update;
-
-  -- 3. Check both caps before incrementing either counter (all-or-nothing)
+  -- 3. Check both caps before writing either counter (rejected requests write no rows)
   if v_global >= p_global_cap then
     return query select 'global_daily_cap'::text, v_global, v_ip;
     return;
@@ -156,16 +149,22 @@ begin
     return;
   end if;
 
-  -- 4. Update both counters atomically inside the same transaction
-  update public.extract_usage_global
-    set calls = v_global + 1, updated_at = pg_catalog.now()
-    where day = v_day;
+  -- 4. Upsert both counters atomically inside the same transaction
+  insert into public.extract_usage_global (day, calls, updated_at)
+    values (v_day, 1, pg_catalog.now())
+    on conflict (day) do update
+      set calls = public.extract_usage_global.calls + 1,
+          updated_at = pg_catalog.now()
+    returning calls into v_global;
 
-  update public.extract_usage_ip
-    set calls = v_ip + 1, updated_at = pg_catalog.now()
-    where day = v_day and ip_hash = p_ip_hash;
+  insert into public.extract_usage_ip (day, ip_hash, calls, updated_at)
+    values (v_day, p_ip_hash, 1, pg_catalog.now())
+    on conflict (day, ip_hash) do update
+      set calls = public.extract_usage_ip.calls + 1,
+          updated_at = pg_catalog.now()
+    returning calls into v_ip;
 
-  return query select 'ok'::text, v_global + 1, v_ip + 1;
+  return query select 'ok'::text, v_global, v_ip;
 end;
 $$;
 

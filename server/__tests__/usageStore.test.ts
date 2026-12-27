@@ -206,4 +206,22 @@ describe("Neon usage limits SQL migration invariants", () => {
     expect(sql).toContain("grant execute on function public.extract_usage_reserve");
     expect(sql).toContain("grant execute on function public.extract_usage_set_billing_paused");
   });
+
+  it("checks billing pause and both caps BEFORE inserting/upserting any counter rows", () => {
+    const reserveStart = migrationSql.indexOf("create function public.extract_usage_reserve");
+    const reserveEnd = migrationSql.indexOf("create function public.extract_usage_set_billing_paused");
+    const body = migrationSql.slice(reserveStart, reserveEnd);
+
+    const pauseCheckIdx = body.indexOf("from public.extract_billing_pause");
+    const globalCapCheckIdx = body.indexOf("if v_global >= p_global_cap");
+    const ipCapCheckIdx = body.indexOf("if v_ip >= p_ip_cap");
+    const firstGlobalInsertIdx = body.indexOf("insert into public.extract_usage_global");
+    const firstIpInsertIdx = body.indexOf("insert into public.extract_usage_ip");
+
+    expect(pauseCheckIdx).toBeGreaterThan(-1);
+    expect(globalCapCheckIdx).toBeGreaterThan(pauseCheckIdx);
+    expect(ipCapCheckIdx).toBeGreaterThan(globalCapCheckIdx);
+    expect(firstGlobalInsertIdx).toBeGreaterThan(ipCapCheckIdx);
+    expect(firstIpInsertIdx).toBeGreaterThan(ipCapCheckIdx);
+  });
 });
