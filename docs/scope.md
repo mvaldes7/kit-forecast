@@ -8,7 +8,7 @@ Product name: **Kit Forecast** (chosen by Mike Dec 27, 2026; repository name rem
 
 Kit Forecast is a sample forecasting and simulation tool for clinical trial logistics. A study team loads a study's sample plan (visits, tube codes, storage rules and routing), enters its enrollment plan, and sees how many samples will be collected, when, of which tube codes, and where they are headed. It then runs a seeded Monte Carlo simulation that follows samples from collection at the site through processing, storage, shipping and receipt at every planned destination, and shows how many usable samples each destination is likely to receive, as a median and a range.
 
-The first version uses one fictional study in a structured JSON file. AI import of lab manuals and protocols comes later.
+The first version shipped with a fictional study in structured JSON (`AURORA-301`). Version 2 adds a two-stage workflow with AI extraction of lab manual PDFs via a stateless Cloudflare Worker calling Gemini, followed by user review with source page citations before running the browser-side simulation.
 
 ## 2. Why this project
 
@@ -34,8 +34,7 @@ Both groups look at the same study plan from different ends of the sample journe
 ## 5. Non-goals (for now)
 
 - No real patient data, no real study data, and no employer-confidential data.
-- No backend, accounts, database or server-side storage in the first version.
-- No AI extraction in the first version.
+- No accounts, database, or server-side storage of uploaded documents or extracted content (the Cloudflare Worker extraction endpoint is stateless and never stores or logs uploads).
 - Not a validated system and not intended for regulated use; results are planning estimates based on user-set assumptions.
 - No paid services. Free tiers only.
 
@@ -99,7 +98,7 @@ Both groups look at the same study plan from different ends of the sample journe
 
 ## 7. Later
 
-### 7.1 AI import of study documents and two-stage workflow (planned)
+### 7.1 AI import of study documents and two-stage workflow (implemented in PR #2)
 
 - Import a lab manual, protocol or other study document that outlines the sample routing plan.
 - AI extracts visits, tube codes, storage conditions, stability windows and routes into the shared `schemaVersion: 1` study file format.
@@ -134,3 +133,9 @@ These are proposals only and need Mike's decision before any work starts:
 | OQ-3 | Default loss probabilities for the fictional study. These should be clearly fictional assumptions, not presented as industry figures. | Open |
 | OQ-4 | Which proposed future ideas (section 7.2) to take on, and in what order. | Open |
 | OQ-5 | For AI import later: which free model or service to use, and how uploaded documents are handled without sending confidential files anywhere. | Open |
+
+
+## Document format & AI privacy notes (PR #2)
+
+- **Accepted file formats:** The current AI import workflow accepts **PDF lab manuals (up to 4 MB)** and **structured study JSON** only. Word (.docx) and other study document formats are not yet supported (tracked as `M6-8` in `ROADMAP.md`).
+- **AI extraction privacy:** Kit Forecast does not store uploaded files or extracted content. Uploaded PDFs are sent to Google Gemini (`gemini-3.5-flash-lite`) for extraction. On Gemini's free tier, Google may use submitted content to improve its products and human reviewers may read it (`https://ai.google.dev/gemini-api/terms`). Upload only synthetic or non-confidential documents.

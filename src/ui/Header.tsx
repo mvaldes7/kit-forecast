@@ -1,7 +1,10 @@
 import type { StudyPlan } from "../study/types";
 
 interface HeaderProps {
+  stage: "setup" | "review" | "simulate";
   study: StudyPlan;
+  editedFieldPaths?: string[];
+  onGoToSetup: () => void;
   onOpenEditor: () => void;
   onToggleControls: () => void;
   controlsOpen: boolean;
@@ -9,7 +12,10 @@ interface HeaderProps {
 }
 
 export function Header({
+  stage,
   study,
+  editedFieldPaths = [],
+  onGoToSetup,
   onOpenEditor,
   onToggleControls,
   controlsOpen,
@@ -29,43 +35,73 @@ export function Header({
           <div className="min-w-0">
             <div className="brand-title-row">
               <h1 className="app-title">Kit Forecast</h1>
-              <span className="study-pill" translate="no">
-                {study.studyCode}
-              </span>
-              {study.isFictional ? (
-                <span className="badge badge-neutral">Fictional example study</span>
+              {stage === "simulate" ? (
+                <>
+                  <span className="study-pill" translate="no">
+                    {study.studyCode}
+                  </span>
+                  {study.isFictional ? (
+                    <span className="badge badge-neutral">Fictional example study</span>
+                  ) : (
+                    <span className="badge badge-accent">Imported study plan</span>
+                  )}
+                  {editedFieldPaths.length > 0 ? (
+                    <span
+                      className="badge badge-edited"
+                      title={`Edited fields: ${editedFieldPaths.join(", ")}`}
+                    >
+                      Edited by user ({editedFieldPaths.length} field
+                      {editedFieldPaths.length === 1 ? "" : "s"})
+                    </span>
+                  ) : null}
+                </>
               ) : (
-                <span className="badge badge-accent">Custom study JSON</span>
+                <span className="badge badge-neutral">Clinical trial sample simulator</span>
               )}
             </div>
-            <p className="app-subtitle">{study.title}</p>
+            <p className="app-subtitle">
+              {stage === "simulate"
+                ? study.title
+                : "Upload a lab manual PDF and enrollment plan, review extracted routes, then simulate sample logistics."}
+            </p>
           </div>
         </div>
 
         <div className="header-actions">
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={onOpenEditor}
-          >
-            Edit or upload study JSON…
-          </button>
-          <button
-            type="button"
-            className="btn btn-ghost"
-            onClick={onResetDefaults}
-          >
-            Reset defaults
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary mobile-controls-toggle"
-            aria-expanded={controlsOpen}
-            aria-controls="controls-panel"
-            onClick={onToggleControls}
-          >
-            {controlsOpen ? "Hide parameters" : "Parameters"}
-          </button>
+          {stage === "simulate" ? (
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={onGoToSetup}
+              >
+                ← Setup &amp; upload
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={onOpenEditor}
+              >
+                Edit or upload study JSON…
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={onResetDefaults}
+              >
+                Reset defaults
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary mobile-controls-toggle"
+                aria-expanded={controlsOpen}
+                aria-controls="controls-panel"
+                onClick={onToggleControls}
+              >
+                {controlsOpen ? "Hide parameters" : "Parameters"}
+              </button>
+            </>
+          ) : null}
         </div>
       </div>
 

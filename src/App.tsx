@@ -1,16 +1,19 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { buildForecast } from "./engine/forecast";
 import { runMonteCarloSimulation } from "./engine/simulation";
+import type { StudyExtractionResult } from "./study/extraction";
 import fictionalStudyRaw from "./study/fictionalStudy.json";
 import { parseStudy } from "./study/parseStudy";
 import type { EnrollmentParams, LossAssumptions, StudyPlan } from "./study/types";
 import { ControlsDrawer } from "./ui/ControlsDrawer";
 import { DestinationTable } from "./ui/DestinationTable";
+import { ExtractionReviewPanel } from "./ui/ExtractionReviewPanel";
 import { FlowDiagram } from "./ui/FlowDiagram";
 import { Header } from "./ui/Header";
 import { InspectorPanel } from "./ui/InspectorPanel";
 import { KpiStrip } from "./ui/KpiStrip";
 import { PlaybackBar } from "./ui/PlaybackBar";
+import { SetupScreen } from "./ui/SetupScreen";
 import { StudyEditorModal } from "./ui/StudyEditorModal";
 import { WeeklyTimeline, type TimelineGroupMode } from "./ui/WeeklyTimeline";
 
@@ -24,7 +27,13 @@ function loadBundledStudy(): StudyPlan {
 
 const BUNDLED_STUDY = loadBundledStudy();
 
+type AppStage = "setup" | "review" | "simulate";
+
 export function App() {
+  const [stage, setStage] = useState<AppStage>("setup");
+  const [pendingExtraction, setPendingExtraction] = useState<StudyExtractionResult | null>(null);
+  const [editedFieldPaths, setEditedFieldPaths] = useState<string[]>([]);
+
   const [study, setStudy] = useState<StudyPlan>(BUNDLED_STUDY);
   const [enrollment, setEnrollment] = useState<EnrollmentParams>(BUNDLED_STUDY.defaultEnrollment);
   const [assumptions, setAssumptions] = useState<LossAssumptions>(BUNDLED_STUDY.defaultAssumptions);
@@ -39,29 +48,36 @@ export function App() {
   const [editorOpen, setEditorOpen] = useState<boolean>(false);
   const [controlsOpen, setControlsOpen] = useState<boolean>(false);
 
-  // Defer heavy simulation inputs slightly so numeric inputs and sliders remain responsive
   const deferredEnrollment = useDeferredValue(enrollment);
   const deferredAssumptions = useDeferredValue(assumptions);
 
-  const forecastResult = useMemo(
-    () => buildForecast(study, deferredEnrollment),
-    [study, deferredEnrollment]
-  );
+  const forecastResult = useMemo(() => {
+    if (stage !== "simulate") return null;
+    return buildForecast(study, deferredEnrollment);
+  }, [stage, study, deferredEnrollment]);
 
   const simulation = useMemo(() => {
-    if (!forecastResult.ok) return null;
+    if (!forecastResult || !forecastResult.ok) return null;
     return runMonteCarloSimulation(study, forecastResult, deferredAssumptions);
   }, [study, forecastResult, deferredAssumptions]);
 
-  const totalWeeks = forecastResult.ok ? forecastResult.totalWeeks : 1;
+  const totalWeeks = forecastResult && forecastResult.ok ? forecastResult.totalWeeks : 1;
   const clampedWeekIndex = Math.min(currentWeekIndex, Math.max(0, totalWeeks - 1));
 
-  // Playback loop using requestAnimationFrame only while playing (starts paused)
   const rafRef = useRef<number | null>(null);
+  const simMainRef = useRef<HTMLElement | null>(null);
+  const prevStageRef = useRef<AppStage>(stage);
+
+  useEffect(() => {
+    if (prevStageRef.current !== stage && stage === "simulate") {
+      simMainRef.current?.focus();
+    }
+    prevStageRef.current = stage;
+  }, [stage]);
   const lastStepTimeRef = useRef<number>(0);
 
   useEffect(() => {
-    if (!isPlaying || totalWeeks <= 1) return;
+    if (stage !== "simulate" || !isPlaying || totalWeeks <= 1) return;
 
     const prefersReducedMotion =
       typeof window !== "undefined" &&
@@ -94,7 +110,7 @@ export function App() {
         rafRef.current = null;
       }
     };
-  }, [isPlaying, totalWeeks]);
+  }, [stage, isPlaying, totalWeeks]);
 
   const handlePlayToggle = useCallback(() => {
     if (totalWeeks <= 1) {
@@ -114,19 +130,34 @@ export function App() {
     setCurrentWeekIndex(idx);
   }, []);
 
-  const handleApplyStudy = useCallback((nextStudy: StudyPlan) => {
-    setStudy(nextStudy);
-    setEnrollment(nextStudy.defaultEnrollment);
-    setAssumptions(nextStudy.defaultAssumptions);
-    setSelectedSite("all");
-    setSelectedDestinationId(null);
-    setCurrentWeekIndex(0);
-    setIsPlaying(false);
-  }, []);
+  const enterSimulator = useCallback(
+    (nextStudy: StudyPlan, keepCurrentEnrollment: boolean, nextEditedPaths: string[] = []) => {
+      setStudy(nextStudy);
+      setEditedFieldPaths(nextEditedPaths);
+      if (!keepCurrentEnrollment) {
+        setEnrollment(nextStudy.defaultEnrollment);
+      }
+      setAssumptions(nextStudy.defaultAssumptions);
+      setSelectedSite("all");
+      setSelectedDestinationId(null);
+      setCurrentWeekIndex(0);
+      setIsPlaying(false);
+      setPendingExtraction(null);
+      setStage("simulate");
+    },
+    []
+  );
+
+  const handleApplyStudyFromModal = useCallback(
+    (nextStudy: StudyPlan) => {
+      enterSimulator(nextStudy, false);
+    },
+    [enterSimulator]
+  );
 
   const handleResetDefaults = useCallback(() => {
-    handleApplyStudy(BUNDLED_STUDY);
-  }, [handleApplyStudy]);
+    enterSimulator(BUNDLED_STUDY, false);
+  }, [enterSimulator]);
 
   const handleChangeEnrollment = useCallback((patch: Partial<EnrollmentParams>) => {
     setEnrollment((prev) => ({ ...prev, ...patch }));
@@ -143,85 +174,119 @@ export function App() {
       </a>
 
       <Header
+        stage={stage}
         study={study}
+        editedFieldPaths={editedFieldPaths}
+        onGoToSetup={() => {
+          setIsPlaying(false);
+          setStage("setup");
+        }}
         onOpenEditor={() => setEditorOpen(true)}
         onToggleControls={() => setControlsOpen((prev) => !prev)}
         controlsOpen={controlsOpen}
         onResetDefaults={handleResetDefaults}
       />
 
-      <div className="workspace-layout">
-        <main id="main-content" className="main-column">
-          {!forecastResult.ok ? (
-            <section className="card error-card" role="alert">
-              <h2 className="card-title">Forecast limit reached</h2>
-              <p className="card-subtitle">{forecastResult.message}</p>
-            </section>
-          ) : simulation ? (
-            <>
-              <KpiStrip forecast={forecastResult} simulation={simulation} />
-
-              <PlaybackBar
-                weekly={forecastResult.weekly}
-                currentWeekIndex={clampedWeekIndex}
-                isPlaying={isPlaying}
-                cumulativeMode={cumulativeMode}
-                onPlayToggle={handlePlayToggle}
-                onSelectWeek={handleSelectWeek}
-                onToggleCumulative={setCumulativeMode}
-              />
-
-              <FlowDiagram
-                study={study}
-                trace={simulation.representativeTrace}
-                currentWeekIndex={clampedWeekIndex}
-                cumulativeMode={cumulativeMode}
-                selectedDestinationId={selectedDestinationId}
-                onSelectDestination={setSelectedDestinationId}
-              />
-
-              <WeeklyTimeline
-                study={study}
-                forecast={forecastResult}
-                groupMode={groupMode}
-                selectedSite={
-                  selectedSite === "all" || forecastResult.sites.includes(selectedSite)
-                    ? selectedSite
-                    : "all"
-                }
-                currentWeekIndex={clampedWeekIndex}
-                onChangeGroupMode={setGroupMode}
-                onChangeSite={setSelectedSite}
-                onSelectWeek={handleSelectWeek}
-              />
-
-              <InspectorPanel
-                study={study}
-                trace={simulation.representativeTrace}
-                currentWeekIndex={clampedWeekIndex}
-                selectedDestinationId={selectedDestinationId}
-              />
-
-              <DestinationTable study={study} simulation={simulation} totalWeeks={forecastResult.totalWeeks} />
-            </>
-          ) : null}
+      {stage === "setup" ? (
+        <main id="main-content">
+          <SetupScreen
+            enrollment={enrollment}
+            onChangeEnrollment={handleChangeEnrollment}
+            onStartFictionalStudy={() => enterSimulator(BUNDLED_STUDY, true)}
+            onLoadJsonStudy={(loaded) => enterSimulator(loaded, false)}
+            onExtractionReady={(res) => {
+              setPendingExtraction(res);
+              setStage("review");
+            }}
+          />
         </main>
+      ) : stage === "review" && pendingExtraction ? (
+        <main id="main-content">
+          <ExtractionReviewPanel
+            extraction={pendingExtraction}
+            enrollment={enrollment}
+            onBackToSetup={() => setStage("setup")}
+            onApproveStudy={(approved, paths) => enterSimulator(approved, false, paths)}
+          />
+        </main>
+      ) : (
+        <div className="workspace-layout">
+          <main id="main-content" ref={simMainRef} tabIndex={-1} className="main-column">
+            {forecastResult && !forecastResult.ok ? (
+              <section className="card error-card" role="alert">
+                <h2 className="card-title">Forecast limit reached</h2>
+                <p className="card-subtitle">{forecastResult.message}</p>
+              </section>
+            ) : forecastResult && forecastResult.ok && simulation ? (
+              <>
+                <KpiStrip forecast={forecastResult} simulation={simulation} />
 
-        <ControlsDrawer
-          enrollment={enrollment}
-          assumptions={assumptions}
-          forecast={forecastResult.ok ? forecastResult : null}
-          open={controlsOpen}
-          onChangeEnrollment={handleChangeEnrollment}
-          onChangeAssumptions={handleChangeAssumptions}
-        />
-      </div>
+                <PlaybackBar
+                  weekly={forecastResult.weekly}
+                  currentWeekIndex={clampedWeekIndex}
+                  isPlaying={isPlaying}
+                  cumulativeMode={cumulativeMode}
+                  onPlayToggle={handlePlayToggle}
+                  onSelectWeek={handleSelectWeek}
+                  onToggleCumulative={setCumulativeMode}
+                />
+
+                <FlowDiagram
+                  study={study}
+                  trace={simulation.representativeTrace}
+                  currentWeekIndex={clampedWeekIndex}
+                  cumulativeMode={cumulativeMode}
+                  selectedDestinationId={selectedDestinationId}
+                  onSelectDestination={setSelectedDestinationId}
+                />
+
+                <WeeklyTimeline
+                  study={study}
+                  forecast={forecastResult}
+                  groupMode={groupMode}
+                  selectedSite={
+                    selectedSite === "all" || forecastResult.sites.includes(selectedSite)
+                      ? selectedSite
+                      : "all"
+                  }
+                  currentWeekIndex={clampedWeekIndex}
+                  onChangeGroupMode={setGroupMode}
+                  onChangeSite={setSelectedSite}
+                  onSelectWeek={handleSelectWeek}
+                />
+
+                <InspectorPanel
+                  study={study}
+                  trace={simulation.representativeTrace}
+                  currentWeekIndex={clampedWeekIndex}
+                  selectedDestinationId={selectedDestinationId}
+                />
+
+                <DestinationTable
+                  study={study}
+                  simulation={simulation}
+                  totalWeeks={forecastResult.totalWeeks}
+                />
+              </>
+            ) : null}
+          </main>
+
+          <ControlsDrawer
+            enrollment={enrollment}
+            assumptions={assumptions}
+            forecast={forecastResult && forecastResult.ok ? forecastResult : null}
+            open={controlsOpen}
+            onChangeEnrollment={handleChangeEnrollment}
+            onChangeAssumptions={handleChangeAssumptions}
+          />
+        </div>
+      )}
 
       <StudyEditorModal
         open={editorOpen}
         currentStudy={study}
         onClose={() => setEditorOpen(false)}
-        onApplyStudy={handleApplyStudy}
+        onApplyStudy={handleApplyStudyFromModal}
         onResetBundled={handleResetDefaults}
       />
     </div>

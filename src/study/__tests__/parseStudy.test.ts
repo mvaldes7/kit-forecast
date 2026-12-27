@@ -1,3 +1,4 @@
+import { diffStudyValues, isPathEdited } from "../diffStudy";
 import { describe, expect, it } from "vitest";
 import fictionalStudy from "../fictionalStudy.json";
 import { parseStudy, parseStudyJsonText } from "../parseStudy";
@@ -65,5 +66,37 @@ describe("parseStudy", () => {
     if (!result.ok) {
       expect(result.errors[0].message).toContain("size limit");
     }
+  });
+});
+
+describe("parseStudy date range & friendly JSON errors", () => {
+  it("rejects out-of-range startDate years like 0002-01-01", () => {
+    const copy = structuredClone(fictionalStudy);
+    copy.defaultEnrollment.startDate = "0002-01-01";
+    const res = parseStudy(copy);
+    expect(res.ok).toBe(false);
+  });
+
+  it("returns a friendly non-technical message on malformed JSON", () => {
+    const res = parseStudyJsonText("{ bad json");
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.errors[0].message).toContain("could not be parsed");
+    }
+  });
+});
+
+describe("diffStudyValues semantic diff", () => {
+  it("ignores formatting-only JSON changes and reports exact changed field paths", () => {
+    const a = structuredClone(fictionalStudy);
+    const b = JSON.parse(JSON.stringify(a));
+    expect(diffStudyValues(a, b)).toEqual([]);
+
+    b.title = "Updated Title";
+    b.visits[0].dayOffset = -7;
+    const edited = diffStudyValues(a, b);
+    expect(edited).toEqual(["title", "visits[0].dayOffset"]);
+    expect(isPathEdited("visits[0]", edited)).toBe(true);
+    expect(isPathEdited("visits[1]", edited)).toBe(false);
   });
 });

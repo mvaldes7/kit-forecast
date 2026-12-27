@@ -190,9 +190,10 @@ function readStorage(
   return val as StorageCondition;
 }
 
-function isValidIsoDate(value: string): boolean {
+export function isValidIsoDate(value: string): boolean {
   if (!ISO_DATE_RE.test(value)) return false;
   const [y, m, d] = value.split("-").map(Number);
+  if (y < 1900 || y > 2100) return false;
   const dt = new Date(Date.UTC(y, m - 1, d));
   return (
     dt.getUTCFullYear() === y &&
@@ -572,7 +573,7 @@ export function parseStudy(input: unknown): ParseStudyResult {
     if (startDate && !isValidIsoDate(startDate)) {
       errors.push({
         path: "defaultEnrollment.startDate",
-        message: "Must be a valid YYYY-MM-DD calendar date.",
+        message: "Must be a valid YYYY-MM-DD calendar date between 1900 and 2100.",
       });
     }
     defaultEnrollment = {
@@ -688,13 +689,14 @@ export function parseStudyJsonText(rawText: string): ParseStudyResult {
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawText);
-  } catch (err) {
+  } catch {
     return {
       ok: false,
       errors: [
         {
           path: "$",
-          message: `Invalid JSON syntax: ${err instanceof Error ? err.message : "parse error"}.`,
+          message:
+            "The JSON could not be parsed. Check for missing commas, quotes, or closing brackets.",
         },
       ],
     };

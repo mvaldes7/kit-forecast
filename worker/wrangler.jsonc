@@ -1,0 +1,36 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "kit-forecast-extractor",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-27",
+  "compatibility_flags": ["nodejs_compat"],
+  // Disable public workers.dev and preview URLs so the Worker is only reachable via
+  // a custom same-origin route protected by Cloudflare Access.
+  "workers_dev": false,
+  "preview_urls": false,
+  // Cloudflare Workers Traces capture HTTP metadata/timing only (not request/response bodies);
+  // our Worker code never logs uploaded PDF bytes, filenames, or extracted study content.
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "vars": {
+    "GEMINI_MODEL": "gemini-3.5-flash-lite",
+    // Set to your deployed same-origin Cloudflare Access hostname (e.g. "https://kit-forecast.example.com")
+    "ALLOWED_ORIGINS": "http://localhost:5173,http://127.0.0.1:4173",
+    // Configure both CF_ACCESS_TEAM_DOMAIN (e.g. "yourteam.cloudflareaccess.com") and
+    // CF_ACCESS_AUD (Cloudflare Access Application Audience tag) before deploying.
+    // The Worker fails closed (503) if authentication is not configured.
+    "CF_ACCESS_TEAM_DOMAIN": "",
+    "CF_ACCESS_AUD": ""
+  }
+  // Secrets (never commit — set via `wrangler secret put` only after approval):
+  // - GEMINI_API_KEY
+  // - EXTRACT_AUTH_TOKEN (optional, for non-browser CLI/API callers only; never put in frontend)
+  // Recommended before live deployment:
+  // - Mount Worker on the same origin as the frontend (e.g. https://<your-domain>/api/*)
+  //   behind one Cloudflare Access application so the browser sends CF_Authorization automatically
+  // - Bind a Cloudflare Rate Limiting namespace as RATE_LIMITER
+}
