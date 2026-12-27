@@ -32,6 +32,7 @@ type AppStage = "setup" | "review" | "simulate";
 export function App() {
   const [stage, setStage] = useState<AppStage>("setup");
   const [pendingExtraction, setPendingExtraction] = useState<StudyExtractionResult | null>(null);
+  const [editedFieldPaths, setEditedFieldPaths] = useState<string[]>([]);
 
   const [study, setStudy] = useState<StudyPlan>(BUNDLED_STUDY);
   const [enrollment, setEnrollment] = useState<EnrollmentParams>(BUNDLED_STUDY.defaultEnrollment);
@@ -130,8 +131,9 @@ export function App() {
   }, []);
 
   const enterSimulator = useCallback(
-    (nextStudy: StudyPlan, keepCurrentEnrollment: boolean) => {
+    (nextStudy: StudyPlan, keepCurrentEnrollment: boolean, nextEditedPaths: string[] = []) => {
       setStudy(nextStudy);
+      setEditedFieldPaths(nextEditedPaths);
       if (!keepCurrentEnrollment) {
         setEnrollment(nextStudy.defaultEnrollment);
       }
@@ -174,6 +176,7 @@ export function App() {
       <Header
         stage={stage}
         study={study}
+        editedFieldPaths={editedFieldPaths}
         onGoToSetup={() => {
           setIsPlaying(false);
           setStage("setup");
@@ -203,7 +206,7 @@ export function App() {
             extraction={pendingExtraction}
             enrollment={enrollment}
             onBackToSetup={() => setStage("setup")}
-            onApproveStudy={(approved) => enterSimulator(approved, false)}
+            onApproveStudy={(approved, paths) => enterSimulator(approved, false, paths)}
           />
         </main>
       ) : (

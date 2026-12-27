@@ -4,7 +4,11 @@ import type { StudyPlan, StudyValidationError } from "./types";
 // 4 MB cap verified at ~4 ms base64 CPU in workerd (well under Workers Free 10 ms CPU & 128 MB RAM limits)
 export const MAX_PDF_UPLOAD_BYTES = 4 * 1024 * 1024;
 
-export type CitationPageStatus = "valid" | "missing_or_invalid" | "out_of_range";
+export type CitationPageStatus =
+  | "valid"
+  | "missing_or_invalid"
+  | "out_of_range"
+  | "unverified_page_count";
 
 export interface ExtractionCitation {
   path: string;
@@ -46,15 +50,27 @@ export function isPdfMagicBytes(bytes: Uint8Array): boolean {
 }
 
 /**
- * Lightweight best-effort page counter for uncompressed/standard PDF page dictionaries.
- * Matches "/Type /Page" (excluding "/Type /Pages"). Returns null if no page markers are visible.
+ * Best-effort page counter for PDF page dictionaries.
+ * Checks uncompressed "/Type /Page" dictionaries first, then "/Type /Pages ... /Count N".
+ * Returns null if page structure is inside compressed object streams and cannot be verified.
  */
 export function estimatePdfPageCount(bytes: Uint8Array): number | null {
   try {
     const text = new TextDecoder("latin1").decode(bytes);
-    const matches = text.match(/\/Type\s*\/Page\b(?!s)/g);
-    if (matches && matches.length > 0) {
-      return matches.length;
+    const pageMatches = text.match(/\/Type\s*\/Page\b(?!s)/g);
+    if (pageMatches && pageMatches.length > 0) {
+      return pageMatches.length;
+    }
+    const pagesDictMatches = text.matchAll(/\/Type\s*\/Pages\b[\s\S]{0,200}?\/Count\s+(\d+)/g);
+    let maxCount = 0;
+    for (const m of pagesDictMatches) {
+      const n = Number(m[1]);
+      if (Number.isInteger(n) && n > maxCount) {
+        maxCount = n;
+      }
+    }
+    if (maxCount > 0) {
+      return maxCount;
     }
   } catch {
     // ignore decode issues
@@ -69,13 +85,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function sanitizeCitations(
   raw: unknown,
   sourcePageCount: number | null
-): { citations: ExtractionCitation[]; invalidCount: number; outOfRangeCount: number } {
+): {
+  citations: ExtractionCitation[];
+  invalidCount: number;
+  outOfRangeCount: number;
+  unverifiedPageCount: number;
+} {
   if (!Array.isArray(raw)) {
-    return { citations: [], invalidCount: 0, outOfRangeCount: 0 };
+    return { citations: [], invalidCount: 0, outOfRangeCount: 0, unverifiedPageCount: 0 };
   }
   const out: ExtractionCitation[] = [];
   let invalidCount = 0;
   let outOfRangeCount = 0;
+  let unverifiedPageCount = 0;
 
   for (const item of raw.slice(0, 100)) {
     if (!isRecord(item)) continue;
@@ -94,26 +116,35 @@ function sanitizeCitations(
       rawPageVal >= 1
     ) {
       page = rawPageVal;
-      if (sourcePageCount !== null && page > sourcePageCount) {
+      if (sourcePageCount === null) {
+        pageStatus = "unverified_page_count";
+        unverifiedPageCount++;
+      } else if (page > sourcePageCount) {
         pageStatus = "out_of_range";
         outOfRangeCount++;
       }
     } else {
       page = null;
       pageStatus = "missing_or_invalid";
-      rawPage = rawPageVal === undefined ? "missing" : String(rawPageVal);
+      rawPage =
+        typeof item.rawPage === "string"
+          ? item.rawPage
+          : rawPageVal === undefined
+            ? "missing"
+            : String(rawPageVal);
       invalidCount++;
     }
 
     out.push({ path, page, pageStatus, rawPage, excerpt });
   }
 
-  return { citations: out, invalidCount, outOfRangeCount };
+  return { citations: out, invalidCount, outOfRangeCount, unverifiedPageCount };
 }
 
 function sanitizeUncertainFields(raw: unknown): UncertainField[] {
   if (!Array.isArray(raw)) return [];
   const out: UncertainField[] = [];
+  const seen = new Set<string>();
   for (const item of raw.slice(0, 100)) {
     if (!isRecord(item)) continue;
     const path = typeof item.path === "string" ? item.path.trim().slice(0, 160) : "";
@@ -124,15 +155,36 @@ function sanitizeUncertainFields(raw: unknown): UncertainField[] {
         ? item.suggestedAction.trim().slice(0, 240)
         : "Review against the lab manual before running the simulation.";
     if (path && reason) {
-      out.push({ path, severity, reason, suggestedAction });
+      const key = `${path}::${severity}::${reason}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push({ path, severity, reason, suggestedAction });
+      }
     }
   }
   return out;
 }
 
+function pushUniqueWarning(warnings: string[], message: string): void {
+  if (!warnings.includes(message)) {
+    warnings.push(message);
+  }
+}
+
+function pushUniqueFlag(flags: UncertainField[], flag: UncertainField): void {
+  const exists = flags.some(
+    (f) => f.path === flag.path && f.severity === flag.severity && f.reason === flag.reason
+  );
+  if (!exists) {
+    flags.push(flag);
+  }
+}
+
 /**
  * Validates raw model or worker JSON output through the shared parseStudy() boundary.
- * Flags missing citations, invalid citation page values, and out-of-range page numbers.
+ * Idempotent: deduplicates warnings and uncertain flags when run on both Worker and frontend.
+ * Flags missing citations, invalid citation page values, out-of-range page numbers,
+ * and unverified page counts (e.g. compressed PDF object streams).
  */
 export function normalizeExtractionPayload(
   rawPayload: unknown,
@@ -164,23 +216,27 @@ export function normalizeExtractionPayload(
 
   const studyDraft = "study" in rawPayload ? rawPayload.study : rawPayload.studyDraft ?? {};
   const parsed = parseStudy(studyDraft);
-  const warnings = Array.isArray(rawPayload.warnings)
-    ? rawPayload.warnings
-        .filter((w): w is string => typeof w === "string" && w.trim().length > 0)
-        .slice(0, 20)
-    : [];
+  const warnings: string[] = [];
+  if (Array.isArray(rawPayload.warnings)) {
+    for (const w of rawPayload.warnings) {
+      if (typeof w === "string" && w.trim().length > 0 && warnings.length < 20) {
+        pushUniqueWarning(warnings, w.trim());
+      }
+    }
+  }
 
-  const { citations, invalidCount, outOfRangeCount } = sanitizeCitations(
+  const { citations, invalidCount, outOfRangeCount, unverifiedPageCount } = sanitizeCitations(
     rawPayload.citations,
     sourcePageCount
   );
   const uncertainFields = sanitizeUncertainFields(rawPayload.uncertainFields);
 
   if (citations.length === 0) {
-    warnings.push(
+    pushUniqueWarning(
+      warnings,
       "No source page citations were provided with this extraction. Verify extracted values against the original PDF before approving."
     );
-    uncertainFields.push({
+    pushUniqueFlag(uncertainFields, {
       path: "citations",
       severity: "missing",
       reason: "The extraction did not include any source page citations.",
@@ -189,10 +245,11 @@ export function normalizeExtractionPayload(
   }
 
   if (invalidCount > 0) {
-    warnings.push(
+    pushUniqueWarning(
+      warnings,
       `${invalidCount} citation${invalidCount === 1 ? "" : "s"} had a missing or invalid page number and could not be verified.`
     );
-    uncertainFields.push({
+    pushUniqueFlag(uncertainFields, {
       path: "citations.page",
       severity: "uncertain",
       reason: `${invalidCount} citation${invalidCount === 1 ? "" : "s"} returned a non-integer or invalid page number.`,
@@ -201,14 +258,29 @@ export function normalizeExtractionPayload(
   }
 
   if (outOfRangeCount > 0 && sourcePageCount !== null) {
-    warnings.push(
+    pushUniqueWarning(
+      warnings,
       `${outOfRangeCount} citation${outOfRangeCount === 1 ? "" : "s"} referenced a page beyond the detected ${sourcePageCount}-page PDF.`
     );
-    uncertainFields.push({
+    pushUniqueFlag(uncertainFields, {
       path: "citations.page",
       severity: "uncertain",
       reason: `${outOfRangeCount} citation${outOfRangeCount === 1 ? "" : "s"} exceeded the detected PDF page count (${sourcePageCount}).`,
       suggestedAction: "Check the actual page numbers in the PDF and confirm extracted values.",
+    });
+  }
+
+  if (unverifiedPageCount > 0 && sourcePageCount === null) {
+    pushUniqueWarning(
+      warnings,
+      "PDF page count could not be determined (for example, compressed object streams). Cited page numbers were not checked against the PDF length."
+    );
+    pushUniqueFlag(uncertainFields, {
+      path: "citations.page",
+      severity: "uncertain",
+      reason:
+        "PDF page count could not be verified, so cited page numbers could not be checked for out-of-range pages.",
+      suggestedAction: "Confirm the cited page numbers exist in your source PDF before approving.",
     });
   }
 

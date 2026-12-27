@@ -3,6 +3,7 @@ import type { StudyPlan } from "../study/types";
 interface HeaderProps {
   stage: "setup" | "review" | "simulate";
   study: StudyPlan;
+  editedFieldPaths?: string[];
   onGoToSetup: () => void;
   onOpenEditor: () => void;
   onToggleControls: () => void;
@@ -13,6 +14,7 @@ interface HeaderProps {
 export function Header({
   stage,
   study,
+  editedFieldPaths = [],
   onGoToSetup,
   onOpenEditor,
   onToggleControls,
@@ -43,6 +45,15 @@ export function Header({
                   ) : (
                     <span className="badge badge-accent">Imported study plan</span>
                   )}
+                  {editedFieldPaths.length > 0 ? (
+                    <span
+                      className="badge badge-edited"
+                      title={`Edited fields: ${editedFieldPaths.join(", ")}`}
+                    >
+                      Edited by user ({editedFieldPaths.length} field
+                      {editedFieldPaths.length === 1 ? "" : "s"})
+                    </span>
+                  ) : null}
                 </>
               ) : (
                 <span className="badge badge-neutral">Clinical trial sample simulator</span>

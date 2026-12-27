@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { diffStudyValues, isPathEdited } from "../study/diffStudy";
 import type { StudyExtractionResult } from "../study/extraction";
 import { parseStudyJsonText } from "../study/parseStudy";
 import {
@@ -12,7 +13,7 @@ interface ExtractionReviewPanelProps {
   extraction: StudyExtractionResult;
   enrollment: EnrollmentParams;
   onBackToSetup: () => void;
-  onApproveStudy: (study: StudyPlan) => void;
+  onApproveStudy: (study: StudyPlan, editedPaths: string[]) => void;
 }
 
 function mergeEnrollmentIntoDraft(draft: unknown, enrollment: EnrollmentParams): unknown {
@@ -25,15 +26,28 @@ function mergeEnrollmentIntoDraft(draft: unknown, enrollment: EnrollmentParams):
   return draft;
 }
 
+function tryParseRawJson(text: string): { ok: true; value: unknown } | { ok: false } {
+  try {
+    return { ok: true, value: JSON.parse(text) };
+  } catch {
+    return { ok: false };
+  }
+}
+
 export function ExtractionReviewPanel({
   extraction,
   enrollment,
   onBackToSetup,
   onApproveStudy,
 }: ExtractionReviewPanelProps) {
-  const initialText = useMemo(
-    () => JSON.stringify(mergeEnrollmentIntoDraft(extraction.studyDraft, enrollment), null, 2),
+  const initialDraftObj = useMemo(
+    () => mergeEnrollmentIntoDraft(extraction.studyDraft, enrollment),
     [extraction.studyDraft, enrollment]
+  );
+
+  const initialText = useMemo(
+    () => JSON.stringify(initialDraftObj, null, 2),
+    [initialDraftObj]
   );
 
   const [draftText, setDraftText] = useState<string>(initialText);
@@ -41,6 +55,7 @@ export function ExtractionReviewPanel({
   const [acknowledgeFlags, setAcknowledgeFlags] = useState(false);
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
+  const discardConfirmRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setDraftText(initialText);
@@ -53,11 +68,39 @@ export function ExtractionReviewPanel({
     headingRef.current?.focus();
   }, []);
 
-  const isEditedByUser = draftText.trim() !== initialText.trim();
+  // Scroll discard confirmation into view and move focus when triggered (e.g. from bottom Cancel button)
+  useEffect(() => {
+    if (showDiscardConfirm && discardConfirmRef.current) {
+      discardConfirmRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
+      discardConfirmRef.current.focus();
+    }
+  }, [showDiscardConfirm]);
+
+  const rawParsed = useMemo(() => tryParseRawJson(draftText), [draftText]);
+  const editedPaths = useMemo(() => {
+    if (!rawParsed.ok) {
+      // Unparseable JSON differs from the initial JSON if non-whitespace text changed
+      return draftText.trim() !== initialText.trim() ? ["$"] : [];
+    }
+    return diffStudyValues(initialDraftObj, rawParsed.value);
+  }, [rawParsed, initialDraftObj, draftText, initialText]);
+
+  const isEditedByUser = editedPaths.length > 0;
   const parsed = useMemo(() => parseStudyJsonText(draftText), [draftText]);
   const validationErrors: StudyValidationError[] = parsed.ok ? [] : parsed.errors;
   // Never display a stale previous valid preview when current edited JSON is invalid
   const previewStudy: StudyPlan | null = parsed.ok ? parsed.study : null;
+
+  const handleDraftChange = (nextText: string) => {
+    const prevRaw = tryParseRawJson(draftText);
+    const nextRaw = tryParseRawJson(nextText);
+    const prevFp = prevRaw.ok ? JSON.stringify(prevRaw.value) : draftText;
+    const nextFp = nextRaw.ok ? JSON.stringify(nextRaw.value) : nextText;
+    setDraftText(nextText);
+    if (prevFp !== nextFp) {
+      setAcknowledgeFlags(false);
+    }
+  };
 
   const hasUnresolvedFlags = extraction.uncertainFields.length > 0;
   const canApprove = parsed.ok && (!hasUnresolvedFlags || acknowledgeFlags);
@@ -73,7 +116,7 @@ export function ExtractionReviewPanel({
   const handleApprove = () => {
     setSubmitAttempted(true);
     if (!parsed.ok || !canApprove) return;
-    onApproveStudy(parsed.study);
+    onApproveStudy(parsed.study, editedPaths);
   };
 
   return (
@@ -100,7 +143,7 @@ export function ExtractionReviewPanel({
               )}
               {isEditedByUser ? (
                 <span className="badge badge-edited" aria-live="polite">
-                  Edited by user
+                  Edited by user ({editedPaths.length} field{editedPaths.length === 1 ? "" : "s"})
                 </span>
               ) : null}
             </div>
@@ -117,7 +160,13 @@ export function ExtractionReviewPanel({
         </div>
 
         {showDiscardConfirm ? (
-          <div className="confirm-discard-bar" role="alertdialog" aria-label="Discard unsaved edits">
+          <div
+            ref={discardConfirmRef}
+            tabIndex={-1}
+            className="confirm-discard-bar"
+            role="alertdialog"
+            aria-label="Discard unsaved edits"
+          >
             <p className="confirm-discard-text">
               You have unsaved edits to this extraction. Returning to setup will discard your
               changes and clear the selected PDF.
@@ -133,6 +182,22 @@ export function ExtractionReviewPanel({
               <button type="button" className="btn btn-primary" onClick={onBackToSetup}>
                 Discard &amp; go back
               </button>
+            </div>
+          </div>
+        ) : null}
+
+        {isEditedByUser ? (
+          <div className="edited-fields-summary" role="status" aria-live="polite">
+            <strong>Edited values ({editedPaths.length}):</strong>
+            <div className="edited-fields-chips">
+              {editedPaths.slice(0, 12).map((p) => (
+                <code key={p} className="edited-field-chip mono-id" translate="no">
+                  {p}
+                </code>
+              ))}
+              {editedPaths.length > 12 ? (
+                <span className="edited-field-more">+{editedPaths.length - 12} more</span>
+              ) : null}
             </div>
           </div>
         ) : null}
@@ -162,6 +227,9 @@ export function ExtractionReviewPanel({
                     >
                       {flag.severity === "missing" ? "Missing — verify" : "Uncertain — verify"}
                     </span>
+                    {isPathEdited(flag.path, editedPaths) ? (
+                      <span className="badge badge-edited">Edited</span>
+                    ) : null}
                   </div>
                   <p className="flag-reason">{flag.reason}</p>
                   <p className="flag-action">Suggested action: {flag.suggestedAction}</p>
@@ -177,7 +245,7 @@ export function ExtractionReviewPanel({
             {isEditedByUser ? (
               <span className="citation-ref-note">
                 {" "}
-                · Original extraction citations (for reference — study edited by user)
+                · Original extraction citations (for reference — edited values marked below)
               </span>
             ) : null}
           </h3>
@@ -188,27 +256,35 @@ export function ExtractionReviewPanel({
             </div>
           ) : (
             <ul className="citation-list">
-              {extraction.citations.map((cit, idx) => (
-                <li key={`${cit.path}-${idx}`} className="citation-card">
-                  <div className="citation-top">
-                    {cit.pageStatus === "valid" && cit.page !== null ? (
-                      <span className="badge badge-neutral">Page {cit.page}</span>
-                    ) : cit.pageStatus === "out_of_range" && cit.page !== null ? (
-                      <span className="badge badge-warn">
-                        Page {cit.page} (exceeds {extraction.sourcePageCount}-page PDF)
-                      </span>
-                    ) : (
-                      <span className="badge badge-warn">
-                        Invalid page{cit.rawPage ? ` (${cit.rawPage})` : ""}
-                      </span>
-                    )}
-                    <code className="mono-id" translate="no">
-                      {cit.path}
-                    </code>
-                  </div>
-                  <p className="citation-excerpt">“{cit.excerpt}”</p>
-                </li>
-              ))}
+              {extraction.citations.map((cit, idx) => {
+                const citEdited = isPathEdited(cit.path, editedPaths);
+                return (
+                  <li key={`${cit.path}-${idx}`} className="citation-card">
+                    <div className="citation-top">
+                      {cit.pageStatus === "valid" && cit.page !== null ? (
+                        <span className="badge badge-neutral">Page {cit.page}</span>
+                      ) : cit.pageStatus === "out_of_range" && cit.page !== null ? (
+                        <span className="badge badge-warn">
+                          Page {cit.page} (exceeds {extraction.sourcePageCount}-page PDF)
+                        </span>
+                      ) : cit.pageStatus === "unverified_page_count" && cit.page !== null ? (
+                        <span className="badge badge-warn">
+                          Page {cit.page} (page count unverified)
+                        </span>
+                      ) : (
+                        <span className="badge badge-warn">
+                          Invalid page{cit.rawPage ? ` (${cit.rawPage})` : ""}
+                        </span>
+                      )}
+                      {citEdited ? <span className="badge badge-edited">Edited</span> : null}
+                      <code className="mono-id" translate="no">
+                        {cit.path}
+                      </code>
+                    </div>
+                    <p className="citation-excerpt">“{cit.excerpt}”</p>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
@@ -228,29 +304,52 @@ export function ExtractionReviewPanel({
                   </tr>
                 </thead>
                 <tbody>
-                  {previewStudy.visits.flatMap((visit) =>
-                    visit.collections.map((col, cIdx) => (
-                      <tr key={`${visit.id}-${col.tubeCode}-${cIdx}`}>
-                        <td>
-                          <strong>{visit.name}</strong>{" "}
-                          <span className="mono-id">({visit.id})</span>
-                        </td>
-                        <td className="num-col tabular-nums">Day {visit.dayOffset}</td>
-                        <td>
-                          <span translate="no">{col.tubeCode}</span> × {col.tubesPerVisit}
-                        </td>
-                        <td>
-                          {STORAGE_LABELS[col.storageCondition]} · {col.stabilityHours} h
-                        </td>
-                        <td>
-                          {col.routing.mode === "direct"
-                            ? `Direct → ${col.routing.destinationId}`
-                            : `Split into ${col.routing.aliquots.length} aliquots (${col.routing.aliquots
-                                .map((a) => a.destinationId)
-                                .join(", ")})`}
-                        </td>
-                      </tr>
-                    ))
+                  {previewStudy.visits.flatMap((visit, vIdx) =>
+                    visit.collections.map((col, cIdx) => {
+                      const vPrefix = `visits[${vIdx}]`;
+                      const cPrefix = `${vPrefix}.collections[${cIdx}]`;
+                      const nameEdited =
+                        isPathEdited(`${vPrefix}.name`, editedPaths) ||
+                        isPathEdited(`${vPrefix}.id`, editedPaths);
+                      const dayEdited = isPathEdited(`${vPrefix}.dayOffset`, editedPaths);
+                      const tubeEdited =
+                        isPathEdited(`${cPrefix}.tubeCode`, editedPaths) ||
+                        isPathEdited(`${cPrefix}.tubesPerVisit`, editedPaths);
+                      const storageEdited =
+                        isPathEdited(`${cPrefix}.storageCondition`, editedPaths) ||
+                        isPathEdited(`${cPrefix}.stabilityHours`, editedPaths);
+                      const routingEdited = isPathEdited(`${cPrefix}.routing`, editedPaths);
+
+                      return (
+                        <tr key={`${visit.id}-${col.tubeCode}-${cIdx}`}>
+                          <td>
+                            <strong>{visit.name}</strong>{" "}
+                            <span className="mono-id">({visit.id})</span>
+                            {nameEdited ? <span className="inline-edited-tag">Edited</span> : null}
+                          </td>
+                          <td className="num-col tabular-nums">
+                            Day {visit.dayOffset}
+                            {dayEdited ? <span className="inline-edited-tag">Edited</span> : null}
+                          </td>
+                          <td>
+                            <span translate="no">{col.tubeCode}</span> × {col.tubesPerVisit}
+                            {tubeEdited ? <span className="inline-edited-tag">Edited</span> : null}
+                          </td>
+                          <td>
+                            {STORAGE_LABELS[col.storageCondition]} · {col.stabilityHours} h
+                            {storageEdited ? <span className="inline-edited-tag">Edited</span> : null}
+                          </td>
+                          <td>
+                            {col.routing.mode === "direct"
+                              ? `Direct → ${col.routing.destinationId}`
+                              : `Split into ${col.routing.aliquots.length} aliquots (${col.routing.aliquots
+                                  .map((a) => a.destinationId)
+                                  .join(", ")})`}
+                            {routingEdited ? <span className="inline-edited-tag">Edited</span> : null}
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -275,7 +374,7 @@ export function ExtractionReviewPanel({
             >
               {validationErrors.length === 0
                 ? isEditedByUser
-                  ? "Schema valid (edited)"
+                  ? `Schema valid (${editedPaths.length} edited)`
                   : "Schema valid"
                 : `${validationErrors.length} validation error${validationErrors.length === 1 ? "" : "s"}`}
             </span>
@@ -298,7 +397,7 @@ export function ExtractionReviewPanel({
             className="json-textarea"
             value={draftText}
             spellCheck={false}
-            onChange={(e) => setDraftText(e.target.value)}
+            onChange={(e) => handleDraftChange(e.target.value)}
             rows={14}
           />
         </div>

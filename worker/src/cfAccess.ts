@@ -31,13 +31,16 @@ interface JwksCacheEntry {
 }
 
 const JWKS_CACHE_TTL_MS = 5 * 60 * 1000;
+const JWKS_FORCE_REFRESH_COOLDOWN_MS = 30 * 1000;
 const jwksCache = new Map<string, JwksCacheEntry>();
+const lastForceRefreshByDomain = new Map<string, number>();
 
 export function clearJwksCacheForTests(): void {
   jwksCache.clear();
+  lastForceRefreshByDomain.clear();
 }
 
-const SAFE_HOSTNAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
+const SAFE_HOSTNAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 
 /**
  * Normalizes and strictly validates a Cloudflare Access team domain (e.g. "myteam.cloudflareaccess.com"
@@ -219,10 +222,14 @@ export async function verifyCloudflareAccessJwt(
   let keys = await fetchTeamJwks(teamDomain, fetchImpl, nowMs, false);
   let matchingJwk = keys?.find((k) => k.kid === kid && k.kty === "RSA");
 
-  // One refresh retry on cache miss to handle Cloudflare key rotation
+  // Throttled refresh retry on cache miss to handle Cloudflare key rotation without DoS amplification
   if (!matchingJwk) {
-    keys = await fetchTeamJwks(teamDomain, fetchImpl, nowMs, true);
-    matchingJwk = keys?.find((k) => k.kid === kid && k.kty === "RSA");
+    const lastRefresh = lastForceRefreshByDomain.get(teamDomain) ?? -Infinity;
+    if (nowMs - lastRefresh >= JWKS_FORCE_REFRESH_COOLDOWN_MS) {
+      lastForceRefreshByDomain.set(teamDomain, nowMs);
+      keys = await fetchTeamJwks(teamDomain, fetchImpl, nowMs, true);
+      matchingJwk = keys?.find((k) => k.kid === kid && k.kty === "RSA");
+    }
   }
 
   if (!matchingJwk || !matchingJwk.n || !matchingJwk.e) {

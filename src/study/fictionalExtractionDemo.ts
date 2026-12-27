@@ -212,5 +212,5 @@ export function buildMockLabManualExtraction(
     ],
   };
 
-  return normalizeExtractionPayload(payload, "HELIOS-204_Fictional_Lab_Manual.pdf (demo)", true);
+  return normalizeExtractionPayload(payload, "HELIOS-204_Fictional_Lab_Manual.pdf (demo)", true, 16);
 }

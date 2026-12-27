@@ -2,7 +2,7 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import fictionalStudy from "../../../src/study/fictionalStudy.json";
 import { buildMockLabManualExtraction } from "../../../src/study/fictionalExtractionDemo";
 import { MAX_PDF_UPLOAD_BYTES, normalizeExtractionPayload } from "../../../src/study/extraction";
-import { clearJwksCacheForTests } from "../cfAccess";
+import { clearJwksCacheForTests, normalizeTeamDomain } from "../cfAccess";
 import { EXTRACTION_SYSTEM_PROMPT } from "../gemini";
 import { handleRequest, type WorkerEnv } from "../index";
 import { InMemoryRateLimiter } from "../rateLimit";
@@ -631,5 +631,63 @@ describe("Cloudflare Worker /api/extract-study (mocked Gemini)", () => {
     expect(demo.validStudy).not.toBeNull();
     expect(demo.citations.length).toBeGreaterThan(0);
     expect(demo.uncertainFields.length).toBeGreaterThan(0);
+  });
+});
+
+describe("Recheck hardening: hostname regex, JWKS refresh throttling, compressed PDFs, and flag deduplication", () => {
+  it("requires literal dots in CF_ACCESS_TEAM_DOMAIN (rejects unescaped dot bypass)", () => {
+    expect(normalizeTeamDomain("myteam.cloudflareaccess.com")).toBe("myteam.cloudflareaccess.com");
+    expect(normalizeTeamDomain("myteamXcloudflareaccessXcom")).toBeNull();
+  });
+
+  it("throttles forced JWKS refreshes when receiving repeated unknown kid tokens", async () => {
+    clearJwksCacheForTests();
+    let jwksFetches = 0;
+    const countingFetch: typeof fetch = async (input) => {
+      if (String(input).includes("/cdn-cgi/access/certs")) {
+        jwksFetches += 1;
+        return new Response(
+          JSON.stringify({ keys: [{ ...validPublicJwk, kid: TEST_KID, alg: "RS256", use: "sig" }] }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response("{}", { status: 200 });
+    };
+
+    const fixedNowMs = 1_800_000_000_000;
+    const fixedNowSec = Math.floor(fixedNowMs / 1000);
+    for (let i = 0; i < 3; i++) {
+      const unknownKidJwt = await signJwt(
+        { alg: "RS256", kid: `unknown-kid-${i}` },
+        { iss: `https://${TEAM_DOMAIN}`, aud: [TEST_AUD], exp: fixedNowSec + 600 },
+        validKeyPair.privateKey
+      );
+      const r = await handleRequest(
+        makePdfRequest(FICTIONAL_PDF_BYTES, { cfAccessJwt: unknownKidJwt }),
+        ACCESS_ENV,
+        { fetchImpl: countingFetch, now: () => fixedNowMs + i * 1000 }
+      );
+      expect(r.status).toBe(401);
+    }
+    // 1 initial cache population + at most 1 throttled force-refresh within 30 s (total <= 2)
+    expect(jwksFetches).toBeLessThanOrEqual(2);
+  });
+
+  it("flags citations as unverified_page_count when PDF page count cannot be determined and deduplicates warnings/flags", () => {
+    const raw = {
+      study: fictionalStudy,
+      citations: [{ path: "visits[0]", page: 99, excerpt: "Compressed PDF citation" }],
+      uncertainFields: [],
+      warnings: [],
+    };
+    const workerPass = normalizeExtractionPayload(raw, "compressed.pdf", false, null);
+    expect(workerPass.citations[0].pageStatus).toBe("unverified_page_count");
+    expect(workerPass.warnings).toHaveLength(1);
+    expect(workerPass.uncertainFields).toHaveLength(1);
+
+    // Simulating frontend re-normalization of the Worker response must NOT duplicate warnings or flags
+    const frontendPass = normalizeExtractionPayload(workerPass, "compressed.pdf", false);
+    expect(frontendPass.warnings).toHaveLength(1);
+    expect(frontendPass.uncertainFields).toHaveLength(1);
   });
 });

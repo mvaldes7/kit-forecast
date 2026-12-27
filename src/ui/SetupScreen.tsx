@@ -256,7 +256,16 @@ export function SetupScreen({
         return;
       }
 
-      const payload = (await response.json()) as { error?: string };
+      let payload: { error?: string };
+      try {
+        payload = (await response.json()) as { error?: string };
+      } catch {
+        if (requestGenRef.current !== myGen) return;
+        setPdfError(
+          "The extraction service returned an invalid JSON response. Please try again, or use the fictional demo or JSON upload."
+        );
+        return;
+      }
       if (requestGenRef.current !== myGen) return;
 
       if (!response.ok) {
@@ -304,7 +313,6 @@ export function SetupScreen({
   const handleJsonUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    cancelInFlightExtraction();
     setJsonErrors([]);
     setJsonStatus("");
 
@@ -327,6 +335,7 @@ export function SetupScreen({
         `"${file.name}" has ${res.errors.length} validation error${res.errors.length === 1 ? "" : "s"}.`
       );
     } else {
+      cancelInFlightExtraction();
       onLoadJsonStudy(res.study);
     }
     e.target.value = "";
