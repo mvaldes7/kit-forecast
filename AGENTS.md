@@ -2,14 +2,14 @@
 
 ## Project overview
 
-**Kit Forecast** is a clinical trial sample forecasting and Monte Carlo logistics simulator built with Vite, React, TypeScript, plain CSS, and a stateless Node.js Vercel Function (`/api/extract-study`) for AI-assisted lab manual PDF extraction. It uses synthetic or non-confidential documents only (no real patient data, no employer-confidential data, no database, no upload storage or logging). Private hosting targets **Vercel Hobby** (project `kit-forecast` in team `michaelvaldes07-8585`, manual deployments only, Vercel Authentication set to All Deployments).
+**Kit Forecast** is a clinical trial sample forecasting and Monte Carlo logistics simulator built with Vite, React, TypeScript, plain CSS, and a stateless Node.js Vercel Function (`/api/extract-study`) for AI-assisted lab manual PDF extraction. It uses synthetic or non-confidential documents only (no real patient data, no employer-confidential data, separate Neon Free Postgres project for daily usage counters only, no upload storage or logging). Private hosting targets **Vercel Hobby** (project `kit-forecast` in team `michaelvaldes07-8585`, manual deployments only, Vercel Authentication set to All Deployments).
 
 ## Architecture
 
 - `src/study/`: versioned `schemaVersion: 1` study types, `parseStudy(unknown)` validator, `normalizeExtractionPayload()`, semantic diff helper, and bundled fictional study JSON (`fictionalStudy.json`). All study inputs (bundled, uploaded, edited in-app, and AI-extracted) must pass through `parseStudy`.
 - `src/engine/`: pure TypeScript enrollment schedule, UTC date math, forecast aggregation, seeded PRNG, and Monte Carlo loss simulation. **No React imports** in `src/engine/` or `src/study/`.
 - `src/ui/`: React setup, Review & Correct gate, and simulator visualization/controls. Plain CSS with custom properties in `src/index.css`.
-- `api/extract-study.ts` & `server/`: single Node.js Vercel Function entrypoint and shared server modules (`extractHandler.ts`, `gemini.ts`, `rateLimit.ts`). Keep relative imports in the function's import chain using explicit `.js` extensions for NodeNext ESM compatibility. `GEMINI_API_KEY` is server-side only (never prefixed with `VITE_`).
+- `api/extract-study.ts` & `server/`: single Node.js Vercel Function entrypoint and shared server modules (`extractHandler.ts`, `gemini.ts`, `rateLimit.ts`, `usageStore.ts`). Keep relative imports in the function's import chain using explicit `.js` extensions for NodeNext ESM compatibility. `GEMINI_API_KEY` is server-side only (never prefixed with `VITE_`).
 
 ## Workflow & single-PR rule
 
@@ -30,6 +30,11 @@
 - Use `font-variant-numeric: tabular-nums` for numeric readouts, counts, percentages, and tables.
 - Colorblind-safe chart palette with text/icon redundancy (never color-only status cues) and a table alternative for chart data.
 - Honor `prefers-reduced-motion`.
+
+## AI extraction guardrails
+
+- `server/usageStore.ts` enforces persistent daily Gemini limits via Neon Postgres over HTTPS (`@neondatabase/serverless`, dedicated `KIT_FORECAST_DB_URL` for a separate Neon Free project, 12 s cold-wake timeout) calling locked `SECURITY DEFINER` RPCs from `db/migrations/202612270001_extract_usage_limits.sql` (100 global calls / `America/Los_Angeles` day, 15 per-IP calls / `America/Los_Angeles` day with daily-rotated salted SHA-256 IP hashes; rows older than 48 hours are deleted on the next extraction request; never store raw IPs).
+- `/api/extract-study` fails closed (`503`) if Neon Postgres is unconfigured or unavailable, counts every call sent to Gemini (including failed ones), sets `maxOutputTokens: 8192` (returning `422` on `MAX_TOKENS` truncation), pauses persistently in `public.extract_billing_pause` on billing/paid-tier signals with retries/logging (no retries or paid-model fallback), and supports `EXTRACTION_DISABLED=true` as a server-side kill switch (requires a redeploy on Vercel; insert row `id = 1` in `public.extract_billing_pause` for an immediate no-redeploy pause).
 
 ## Local verification
 

@@ -4,13 +4,32 @@ import {
   MAX_PDF_UPLOAD_BYTES,
   normalizeExtractionPayload,
 } from "../src/study/extraction.js";
-import { callGeminiPdfExtraction, GeminiUpstreamError } from "./gemini.js";
+import {
+  callGeminiPdfExtraction,
+  GeminiBillingError,
+  GeminiQuotaError,
+  GeminiTruncatedError,
+  resolveMaxOutputTokens,
+} from "./gemini.js";
 import { InMemoryRateLimiter } from "./rateLimit.js";
+import {
+  createUsageStoreFromEnv,
+  getLosAngelesDay,
+  GLOBAL_DAILY_GEMINI_CAP,
+  hashClientIpForDay,
+  PER_IP_DAILY_GEMINI_CAP,
+  secondsUntilNextLosAngelesDay,
+  type UsageStore,
+} from "./usageStore.js";
 
 export interface ServerEnv {
   /** Server-side only Gemini API key (NEVER expose with a VITE_ prefix) */
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
+  /** Optional output token limit override (clamped to 1024..16384; default 8192) */
+  GEMINI_MAX_OUTPUT_TOKENS?: string;
+  /** Server-side kill switch: set to "true" or "1" to disable PDF extraction (on Vercel, changing env vars requires a redeploy) */
+  EXTRACTION_DISABLED?: string;
   /** Comma-separated exact allowed browser origins (no wildcards) */
   ALLOWED_ORIGINS?: string;
   /**
@@ -26,15 +45,36 @@ export interface ServerEnv {
   ALLOW_PREVIEW_EXTRACT?: string;
   /** Optional shared secret for non-browser CLI/API callers (never embed in frontend bundle) */
   EXTRACT_AUTH_TOKEN?: string;
+  /** Neon Postgres connection string for Kit Forecast's separate Neon Free project (least-privilege kit_forecast_extract role) */
+  KIT_FORECAST_DB_URL?: string;
+  /** Recommended random secret salt mixed into daily SHA-256 IP hashes so IPv4 addresses cannot be recovered from hashes */
+  USAGE_IP_HASH_SALT?: string;
+}
+
+export interface BillingPauseState {
+  /**
+   * Non-null ONLY when this instance observed a billing/paid-tier signal and could not
+   * yet persist the pause to Neon Postgres. While set, this instance stays paused and retries
+   * persisting the pause on subsequent requests until Neon Postgres confirms it.
+   * Once Neon Postgres holds the pause key, Neon Postgres is the source of truth so deleting the key
+   * resumes existing warm instances automatically.
+   */
+  pendingPauseReason: string | null;
 }
 
 export interface HandlerDeps {
   fetchImpl?: typeof fetch;
   rateLimiter?: InMemoryRateLimiter;
+  usageStore?: UsageStore;
+  billingState?: BillingPauseState;
   now?: () => number;
+  /** Optional clock (epoch ms) for whole-request deadline accounting in tests. */
+  monotonicNow?: () => number;
 }
 
 const DEFAULT_MODEL = "gemini-3.5-flash-lite";
+/** Whole-request time budget (50 s) leaving a 10 s safety margin inside Vercel's 60 s function limit. */
+export const MAX_REQUEST_BUDGET_MS = 50_000;
 // 4 MB PDF cap + 64 KB multipart overhead fits safely inside Vercel's 4.5 MB request body limit
 const MAX_MULTIPART_BODY_BYTES = MAX_PDF_UPLOAD_BYTES + 65_536;
 
@@ -43,6 +83,9 @@ const DEFAULT_RATE_LIMITER = new InMemoryRateLimiter({
   windowMs: 15 * 60 * 1000,
 });
 
+// Process-local backstop only when persisting a billing pause to Neon Postgres failed
+const DEFAULT_BILLING_STATE: BillingPauseState = { pendingPauseReason: null };
+
 const SECURITY_HEADERS: Record<string, string> = {
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "DENY",
@@ -50,6 +93,11 @@ const SECURITY_HEADERS: Record<string, string> = {
   "Cache-Control": "no-store",
   "Content-Security-Policy": "default-src 'none'",
 };
+
+export function isExtractionDisabled(env: ServerEnv): boolean {
+  const flag = env.EXTRACTION_DISABLED?.trim().toLowerCase();
+  return flag === "true" || flag === "1";
+}
 
 function parseAllowedOrigins(raw?: string): Set<string> {
   if (!raw) return new Set();
@@ -222,13 +270,15 @@ function checkProtection(
 
 /**
  * Pure request handler for POST /api/extract-study with injectable deps for deterministic tests.
- * Privacy: Kit Forecast never stores or logs uploaded PDF bytes, filenames, or extracted content.
+ * Privacy: Kit Forecast never stores or logs uploaded PDF bytes, filenames, raw IPs, or extracted content.
  */
 export async function handleExtractRequest(
   request: Request,
   env: ServerEnv,
   deps: HandlerDeps = {}
 ): Promise<Response> {
+  const clock = deps.monotonicNow ?? (() => Date.now());
+  const requestDeadlineMs = clock() + MAX_REQUEST_BUDGET_MS;
   const origin = request.headers.get("origin");
   const allowedOrigins = parseAllowedOrigins(env.ALLOWED_ORIGINS);
   const corsHeaders = buildCorsHeaders(origin, allowedOrigins);
@@ -252,20 +302,36 @@ export async function handleExtractRequest(
     return jsonResponse(403, { error: "Origin not allowed." }, {});
   }
 
+  // Server-side kill switch (on Vercel, changing env vars requires a redeploy)
+  if (isExtractionDisabled(env)) {
+    return jsonResponse(
+      503,
+      {
+        error:
+          "PDF extraction is currently disabled. Use the fictional demo or upload a study JSON file instead.",
+      },
+      corsHeaders
+    );
+  }
+
   // Fail-closed deployment protection & preview check
   const protection = checkProtection(request, env);
   if (!protection.ok) {
     return jsonResponse(protection.status, { error: protection.message }, corsHeaders);
   }
 
-  // Best-effort per-instance rate limiting keyed by Vercel's trusted client IP
+  // Existing per-instance 5-per-15-minutes burst rate limit keyed by Vercel's trusted client IP
+  const nowMs = deps.now ? deps.now() : Date.now();
   const clientIp = getTrustedClientIp(request);
   const limiter = deps.rateLimiter ?? DEFAULT_RATE_LIMITER;
-  const rate = limiter.check(clientIp, deps.now ? deps.now() : Date.now());
+  const rate = limiter.check(clientIp, nowMs);
   if (!rate.allowed) {
     return jsonResponse(
       429,
-      { error: "Too many extraction requests. Please wait and try again." },
+      {
+        error:
+          "Too many extraction requests. Please wait a few minutes and try again, or use the fictional demo or upload a study JSON file.",
+      },
       corsHeaders,
       { "Retry-After": String(rate.retryAfterSeconds) }
     );
@@ -278,7 +344,10 @@ export async function handleExtractRequest(
     if (Number.isFinite(contentLength) && contentLength > MAX_MULTIPART_BODY_BYTES) {
       return jsonResponse(
         413,
-        { error: "Uploaded file exceeds the 4 MB PDF size limit." },
+        {
+          error:
+            "Uploaded file exceeds the 4 MB PDF size limit. Try a smaller PDF, or use the fictional demo or upload a study JSON file.",
+        },
         corsHeaders
       );
     }
@@ -298,7 +367,10 @@ export async function handleExtractRequest(
   if (!bodyResult.ok) {
     return jsonResponse(
       413,
-      { error: "Uploaded file exceeds the 4 MB PDF size limit." },
+      {
+        error:
+          "Uploaded file exceeds the 4 MB PDF size limit. Try a smaller PDF, or use the fictional demo or upload a study JSON file.",
+      },
       corsHeaders
     );
   }
@@ -327,7 +399,10 @@ export async function handleExtractRequest(
   if (fileEntry.size > MAX_PDF_UPLOAD_BYTES) {
     return jsonResponse(
       413,
-      { error: "Uploaded file exceeds the 4 MB PDF size limit." },
+      {
+        error:
+          "Uploaded file exceeds the 4 MB PDF size limit. Try a smaller PDF, or use the fictional demo or upload a study JSON file.",
+      },
       corsHeaders
     );
   }
@@ -341,7 +416,10 @@ export async function handleExtractRequest(
   if (bytes.byteLength > MAX_PDF_UPLOAD_BYTES) {
     return jsonResponse(
       413,
-      { error: "Uploaded file exceeds the 4 MB PDF size limit." },
+      {
+        error:
+          "Uploaded file exceeds the 4 MB PDF size limit. Try a smaller PDF, or use the fictional demo or upload a study JSON file.",
+      },
       corsHeaders
     );
   }
@@ -357,18 +435,120 @@ export async function handleExtractRequest(
   if (!env.GEMINI_API_KEY) {
     return jsonResponse(
       503,
-      { error: "Extraction service is not configured yet (missing server secret)." },
+      {
+        error:
+          "Extraction service is not configured yet (missing server secret). Use the fictional demo or upload a study JSON file.",
+      },
+      corsHeaders
+    );
+  }
+
+  // Fail closed if persistent counter store is not configured
+  const usageStore = deps.usageStore ?? createUsageStoreFromEnv(env);
+  if (!usageStore) {
+    return jsonResponse(
+      503,
+      {
+        error:
+          "PDF extraction is temporarily unavailable because usage limits are not configured. Use the fictional demo or upload a study JSON file.",
+      },
+      corsHeaders
+    );
+  }
+
+  // If this instance previously failed to persist a billing pause to Neon Postgres, keep it paused
+  // and retry persisting the pause so all other instances learn about it as soon as Neon Postgres recovers.
+  const billingState = deps.billingState ?? DEFAULT_BILLING_STATE;
+  if (billingState.pendingPauseReason !== null) {
+    try {
+      const persisted = await usageStore.setBillingPaused(billingState.pendingPauseReason, {
+        deadlineMs: requestDeadlineMs,
+      });
+      if (persisted) {
+        billingState.pendingPauseReason = null;
+      }
+    } catch {
+      // Keep pendingPauseReason set so the next request retries again.
+    }
+    return jsonResponse(
+      503,
+      {
+        error:
+          "PDF extraction is paused to avoid paid-tier usage. Use the fictional demo or upload a study JSON file instead.",
+      },
+      corsHeaders
+    );
+  }
+
+  // Atomically reserve 1 Gemini call BEFORE calling Gemini so concurrent requests
+  // and multiple instances cannot exceed the global or per-IP daily caps.
+  // Reservations are never refunded, so failed Gemini calls stay counted.
+  const day = getLosAngelesDay(nowMs);
+  const ipHash = await hashClientIpForDay(clientIp, day, env.USAGE_IP_HASH_SALT ?? "");
+  let reservation;
+  try {
+    reservation = await usageStore.reserve({
+      day,
+      ipHash,
+      globalDailyCap: GLOBAL_DAILY_GEMINI_CAP,
+      ipDailyCap: PER_IP_DAILY_GEMINI_CAP,
+    });
+  } catch {
+    reservation = { ok: false as const, reason: "store_unavailable" as const };
+  }
+
+  if (!reservation.ok) {
+    if (reservation.reason === "billing_paused") {
+      return jsonResponse(
+        503,
+        {
+          error:
+            "PDF extraction is paused to avoid paid-tier usage. Use the fictional demo or upload a study JSON file instead.",
+        },
+        corsHeaders
+      );
+    }
+    if (reservation.reason === "global_daily_cap") {
+      return jsonResponse(
+        429,
+        {
+          error:
+            "Daily PDF extraction limit reached for today (America/Los_Angeles). Try again tomorrow, or use the fictional demo or upload a study JSON file.",
+        },
+        corsHeaders,
+        { "Retry-After": String(secondsUntilNextLosAngelesDay(nowMs)) }
+      );
+    }
+    if (reservation.reason === "ip_daily_cap") {
+      return jsonResponse(
+        429,
+        {
+          error:
+            "Your daily PDF extraction limit has been reached for today (America/Los_Angeles). Try again tomorrow, or use the fictional demo or upload a study JSON file.",
+        },
+        corsHeaders,
+        { "Retry-After": String(secondsUntilNextLosAngelesDay(nowMs)) }
+      );
+    }
+    return jsonResponse(
+      503,
+      {
+        error:
+          "PDF extraction is temporarily unavailable because usage limits could not be verified. Try again later, or use the fictional demo or upload a study JSON file.",
+      },
       corsHeaders
     );
   }
 
   const sourcePageCount = estimatePdfPageCount(bytes);
+  const maxOutputTokens = resolveMaxOutputTokens(env.GEMINI_MAX_OUTPUT_TOKENS);
 
   try {
     const rawModelOutput = await callGeminiPdfExtraction({
       apiKey: env.GEMINI_API_KEY,
       model: env.GEMINI_MODEL || DEFAULT_MODEL,
       pdfBytes: bytes,
+      maxOutputTokens,
       fetchImpl: deps.fetchImpl,
       signal: request.signal,
     });
@@ -381,12 +561,43 @@ export async function handleExtractRequest(
     );
     return jsonResponse(200, normalized, corsHeaders);
   } catch (err) {
-    if (err instanceof GeminiUpstreamError && err.status === 429) {
+    if (err instanceof GeminiBillingError) {
+      const pauseReason = `paid_tier_signal:${day}`;
+      let persisted = false;
+      try {
+        persisted = await usageStore.setBillingPaused(pauseReason, {
+          deadlineMs: requestDeadlineMs,
+        });
+      } catch {
+        persisted = false;
+      }
+      // Only keep a local unsynced backstop if Neon Postgres did not confirm the pause write.
+      billingState.pendingPauseReason = persisted ? null : pauseReason;
+      return jsonResponse(
+        503,
+        {
+          error:
+            "PDF extraction is paused to avoid paid-tier usage. Use the fictional demo or upload a study JSON file instead.",
+        },
+        corsHeaders
+      );
+    }
+    if (err instanceof GeminiTruncatedError) {
+      return jsonResponse(
+        422,
+        {
+          error:
+            "The extracted study plan was truncated because it exceeded the output token limit. Try a shorter PDF excerpt, or use the fictional demo or upload a study JSON file.",
+        },
+        corsHeaders
+      );
+    }
+    if (err instanceof GeminiQuotaError) {
       return jsonResponse(
         429,
         {
           error:
-            "Gemini free-tier quota is temporarily exhausted. Wait a minute and try again, or use the fictional demo or JSON upload.",
+            "Gemini free-tier quota is temporarily exhausted. Wait a minute and try again, or use the fictional demo or upload a study JSON file.",
         },
         corsHeaders,
         { "Retry-After": "60" }
@@ -395,7 +606,10 @@ export async function handleExtractRequest(
     // Generic error response: never echo document bytes, stack traces, or upstream credentials
     return jsonResponse(
       502,
-      { error: "Could not extract a study plan from the PDF. Try again or upload a study JSON file." },
+      {
+        error:
+          "Could not extract a study plan from the PDF. Try again, or use the fictional demo or upload a study JSON file.",
+      },
       corsHeaders
     );
   }
