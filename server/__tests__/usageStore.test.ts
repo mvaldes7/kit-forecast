@@ -1,14 +1,18 @@
+import migrationSql from "../../db/migrations/202612270001_extract_usage_limits.sql?raw";
 import { describe, expect, it } from "vitest";
 import {
   createUsageStoreFromEnv,
+  DEFAULT_NEON_TIMEOUT_MS,
   getLosAngelesDay,
   GLOBAL_DAILY_GEMINI_CAP,
   hashClientIpForDay,
+  isValidNeonDatabaseUrl,
+  NeonUsageStore,
   PER_IP_DAILY_GEMINI_CAP,
-  RESERVE_USAGE_LUA,
+  RESERVE_USAGE_SQL,
   secondsUntilNextLosAngelesDay,
-  UpstashRedisUsageStore,
-  USAGE_KEY_TTL_SECONDS,
+  SET_BILLING_PAUSED_SQL,
+  type NeonQueryRunner,
 } from "../usageStore";
 
 describe("America/Los_Angeles day & IP hashing helpers", () => {
@@ -47,63 +51,56 @@ describe("America/Los_Angeles day & IP hashing helpers", () => {
   });
 });
 
-describe("UpstashRedisUsageStore", () => {
-  it("sends an atomic EVAL Lua command with expected keys, caps, and TTL", async () => {
-    let seenUrl = "";
-    let seenAuth = "";
-    let seenCommand: unknown = null;
+describe("NeonUsageStore", () => {
+  const MOCK_DB_URL = "postgresql://kit_forecast_extract:mock-pass@ep-demo.us-west-2.aws.neon.tech/neondb?sslmode=require";
 
-    const mockFetch: typeof fetch = async (input, init) => {
-      seenUrl = String(input);
-      seenAuth = (init?.headers as Record<string, string>)["Authorization"];
-      seenCommand = JSON.parse(String(init?.body));
-      return new Response(JSON.stringify({ result: ["ok", 1, 1] }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
+  it("defaults timeout to >= 10 s so Neon Free computes can wake from sleep", () => {
+    expect(DEFAULT_NEON_TIMEOUT_MS).toBeGreaterThanOrEqual(10_000);
+  });
+
+  it("calls public.extract_usage_reserve over HTTPS SQL with expected parameters and AbortSignal", async () => {
+    let seenQuery = "";
+    let seenParams: unknown[] = [];
+    let seenSignal: AbortSignal | undefined;
+
+    const queryImpl: NeonQueryRunner = async (query, params, signal) => {
+      seenQuery = query;
+      seenParams = params;
+      seenSignal = signal;
+      return [{ status: "ok", global_count: 1, ip_count: 1 }];
     };
 
-    const store = new UpstashRedisUsageStore({
-      restUrl: "https://example-redis.upstash.io/",
-      restToken: "mock-upstash-token",
-      fetchImpl: mockFetch,
-    });
-
+    const store = new NeonUsageStore({ databaseUrl: MOCK_DB_URL, queryImpl });
+    const ipHash = "a".repeat(64);
     const res = await store.reserve({
       day: "2026-12-27",
-      ipHash: "abcd1234",
+      ipHash,
       globalDailyCap: GLOBAL_DAILY_GEMINI_CAP,
       ipDailyCap: PER_IP_DAILY_GEMINI_CAP,
     });
 
     expect(res).toEqual({ ok: true, globalCount: 1, ipCount: 1 });
-    expect(seenUrl).toBe("https://example-redis.upstash.io");
-    expect(seenAuth).toBe("Bearer mock-upstash-token");
-    expect(seenCommand).toEqual([
-      "EVAL",
-      RESERVE_USAGE_LUA,
-      "3",
-      "kf:extract:billing_paused",
-      "kf:extract:day:2026-12-27:global",
-      "kf:extract:day:2026-12-27:ip:abcd1234",
-      String(GLOBAL_DAILY_GEMINI_CAP),
-      String(PER_IP_DAILY_GEMINI_CAP),
-      String(USAGE_KEY_TTL_SECONDS),
+    expect(seenQuery).toBe(RESERVE_USAGE_SQL);
+    expect(seenParams).toEqual([
+      "2026-12-27",
+      ipHash,
+      GLOBAL_DAILY_GEMINI_CAP,
+      PER_IP_DAILY_GEMINI_CAP,
     ]);
+    expect(seenSignal).toBeDefined();
+    expect(seenSignal?.aborted).toBe(false);
   });
 
-  it("maps Lua rejection reasons (billing_paused, global_daily_cap, ip_daily_cap)", async () => {
+  it("maps SQL rejection statuses (billing_paused, global_daily_cap, ip_daily_cap)", async () => {
     for (const reason of ["billing_paused", "global_daily_cap", "ip_daily_cap"] as const) {
-      const store = new UpstashRedisUsageStore({
-        restUrl: "https://example-redis.upstash.io",
-        restToken: "mock-token",
-        fetchImpl: async () =>
-          new Response(JSON.stringify({ result: [reason, 100, 15] }), { status: 200 }),
+      const store = new NeonUsageStore({
+        databaseUrl: MOCK_DB_URL,
+        queryImpl: async () => [{ status: reason, global_count: 100, ip_count: 15 }],
       });
 
       const res = await store.reserve({
         day: "2026-12-27",
-        ipHash: "abcd",
+        ipHash: "b".repeat(64),
         globalDailyCap: 100,
         ipDailyCap: 15,
       });
@@ -111,25 +108,20 @@ describe("UpstashRedisUsageStore", () => {
     }
   });
 
-  it("fails closed (store_unavailable) on network errors, HTTP errors, Redis errors, or bad payloads", async () => {
-    const cases: Array<typeof fetch> = [
+  it("fails closed (store_unavailable) on query errors, empty rows, or unexpected statuses", async () => {
+    const cases: NeonQueryRunner[] = [
       async () => {
-        throw new Error("network down");
+        throw new Error("neon cold wake timeout");
       },
-      async () => new Response("Internal error", { status: 500 }),
-      async () => new Response(JSON.stringify({ error: "WRONGTYPE" }), { status: 200 }),
-      async () => new Response(JSON.stringify({ result: ["unexpected_code"] }), { status: 200 }),
+      async () => [],
+      async () => [{ status: "unexpected_status" }],
     ];
 
-    for (const fetchImpl of cases) {
-      const store = new UpstashRedisUsageStore({
-        restUrl: "https://example-redis.upstash.io",
-        restToken: "mock-token",
-        fetchImpl,
-      });
+    for (const queryImpl of cases) {
+      const store = new NeonUsageStore({ databaseUrl: MOCK_DB_URL, queryImpl });
       const res = await store.reserve({
         day: "2026-12-27",
-        ipHash: "abcd",
+        ipHash: "c".repeat(64),
         globalDailyCap: 100,
         ipDailyCap: 15,
       });
@@ -137,60 +129,81 @@ describe("UpstashRedisUsageStore", () => {
     }
   });
 
-  it("persists billing pause with SET command, retries transient failures, and logs if all attempts fail", async () => {
+  it("persists billing pause via extract_usage_set_billing_paused, retries transient failures, and logs if all attempts fail", async () => {
     let attempts = 0;
-    let seenCommand: unknown = null;
-    const storeRetryOk = new UpstashRedisUsageStore({
-      restUrl: "https://example-redis.upstash.io",
-      restToken: "mock-token",
+    let seenQuery = "";
+    let seenParams: unknown[] = [];
+
+    const storeRetryOk = new NeonUsageStore({
+      databaseUrl: MOCK_DB_URL,
       pauseRetryDelaysMs: [0, 0],
-      fetchImpl: async (_input, init) => {
+      queryImpl: async (query, params) => {
         attempts += 1;
-        seenCommand = JSON.parse(String(init?.body));
+        seenQuery = query;
+        seenParams = params;
         if (attempts < 2) {
-          return new Response("temporary outage", { status: 503 });
+          throw new Error("temporary neon error");
         }
-        return new Response(JSON.stringify({ result: "OK" }), { status: 200 });
+        return [{ paused: true }];
       },
     });
 
     expect(await storeRetryOk.setBillingPaused("paid_tier_signal:2026-12-27")).toBe(true);
     expect(attempts).toBe(2);
-    expect(seenCommand).toEqual(["SET", "kf:extract:billing_paused", "paid_tier_signal:2026-12-27"]);
+    expect(seenQuery).toBe(SET_BILLING_PAUSED_SQL);
+    expect(seenParams).toEqual(["paid_tier_signal:2026-12-27"]);
 
     const logged: string[] = [];
     let failAttempts = 0;
-    const storeAllFail = new UpstashRedisUsageStore({
-      restUrl: "https://example-redis.upstash.io",
-      restToken: "mock-token",
+    const storeAllFail = new NeonUsageStore({
+      databaseUrl: MOCK_DB_URL,
       pauseRetryDelaysMs: [0, 0],
       logError: (msg) => logged.push(msg),
-      fetchImpl: async () => {
+      queryImpl: async () => {
         failAttempts += 1;
-        return new Response("down", { status: 500 });
+        throw new Error("db unreachable");
       },
     });
 
     expect(await storeAllFail.setBillingPaused("paid_tier_signal:2026-12-27")).toBe(false);
     expect(failAttempts).toBe(3);
     expect(logged).toHaveLength(1);
-    expect(logged[0]).toContain("failed to persist Gemini billing pause");
+    expect(logged[0]).toContain("failed to persist Gemini billing pause to Neon Postgres");
   });
 
-  it("createUsageStoreFromEnv returns null when missing or invalid", () => {
+  it("validates Neon Postgres URLs and returns null when missing or invalid", () => {
+    expect(isValidNeonDatabaseUrl("")).toBe(false);
+    expect(isValidNeonDatabaseUrl("https://example.upstash.io")).toBe(false);
+    expect(isValidNeonDatabaseUrl("postgresql://user:pass@ep-demo.neon.tech/")).toBe(false);
+    expect(isValidNeonDatabaseUrl(MOCK_DB_URL)).toBe(true);
+
     expect(createUsageStoreFromEnv({})).toBeNull();
-    expect(createUsageStoreFromEnv({ UPSTASH_REDIS_REST_URL: "https://example.upstash.io" })).toBeNull();
-    expect(
-      createUsageStoreFromEnv({
-        UPSTASH_REDIS_REST_URL: "http://insecure.example.com",
-        UPSTASH_REDIS_REST_TOKEN: "tok",
-      })
-    ).toBeNull();
-    expect(
-      createUsageStoreFromEnv({
-        UPSTASH_REDIS_REST_URL: "https://example.upstash.io",
-        UPSTASH_REDIS_REST_TOKEN: "tok",
-      })
-    ).toBeInstanceOf(UpstashRedisUsageStore);
+    expect(createUsageStoreFromEnv({ KIT_FORECAST_DB_URL: "http://not-postgres" })).toBeNull();
+    expect(createUsageStoreFromEnv({ KIT_FORECAST_DB_URL: MOCK_DB_URL })).toBeInstanceOf(
+      NeonUsageStore
+    );
+  });
+});
+
+describe("Neon usage limits SQL migration invariants", () => {
+  it("defines least-privilege SQL role (no password), consistent advisory lock, CHECK caps, and 48h cleanup", () => {
+    const sql = migrationSql;
+
+    expect(sql).toContain("STATUS: UNAPPLIED");
+    expect(sql).toContain("create role kit_forecast_extract login noinherit nobypassrls nocreatedb nocreaterole");
+    // Never embed a real password in a migration
+    expect(sql).not.toMatch(/create roles+kit_forecast_extract[^;]*passwords+'/i);
+    expect(sql).toContain("neon_superuser");
+    expect(sql).toContain("revoke all on table public.extract_billing_pause from public, kit_forecast_extract");
+    expect(sql).toContain("revoke all on table public.extract_usage_global from public, kit_forecast_extract");
+    expect(sql).toContain("revoke all on table public.extract_usage_ip from public, kit_forecast_extract");
+    expect(sql).toContain("security definer");
+    expect(sql).toContain("set search_path = ''");
+    expect(sql).toContain("pg_catalog.pg_advisory_xact_lock");
+    expect(sql).toContain("interval '48 hours'");
+    expect(sql).toContain("check (calls between 0 and 100)");
+    expect(sql).toContain("check (calls between 0 and 15)");
+    expect(sql).toContain("grant execute on function public.extract_usage_reserve");
+    expect(sql).toContain("grant execute on function public.extract_usage_set_billing_paused");
   });
 });

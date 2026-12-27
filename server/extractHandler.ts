@@ -45,10 +45,8 @@ export interface ServerEnv {
   ALLOW_PREVIEW_EXTRACT?: string;
   /** Optional shared secret for non-browser CLI/API callers (never embed in frontend bundle) */
   EXTRACT_AUTH_TOKEN?: string;
-  /** Upstash Redis REST endpoint for atomic persistent daily caps & paid-tier pause */
-  UPSTASH_REDIS_REST_URL?: string;
-  /** Upstash Redis REST bearer token (server-side secret) */
-  UPSTASH_REDIS_REST_TOKEN?: string;
+  /** Neon Postgres connection string for Kit Forecast's separate Neon Free project (least-privilege kit_forecast_extract role) */
+  KIT_FORECAST_DB_URL?: string;
   /** Recommended random secret salt mixed into daily SHA-256 IP hashes so IPv4 addresses cannot be recovered from hashes */
   USAGE_IP_HASH_SALT?: string;
 }
@@ -56,9 +54,9 @@ export interface ServerEnv {
 export interface BillingPauseState {
   /**
    * Non-null ONLY when this instance observed a billing/paid-tier signal and could not
-   * yet persist the pause to Redis. While set, this instance stays paused and retries
-   * persisting the pause on subsequent requests until Redis confirms it.
-   * Once Redis holds the pause key, Redis is the source of truth so deleting the key
+   * yet persist the pause to Neon Postgres. While set, this instance stays paused and retries
+   * persisting the pause on subsequent requests until Neon Postgres confirms it.
+   * Once Neon Postgres holds the pause key, Neon Postgres is the source of truth so deleting the key
    * resumes existing warm instances automatically.
    */
   pendingPauseReason: string | null;
@@ -81,7 +79,7 @@ const DEFAULT_RATE_LIMITER = new InMemoryRateLimiter({
   windowMs: 15 * 60 * 1000,
 });
 
-// Process-local backstop only when persisting a billing pause to Redis failed
+// Process-local backstop only when persisting a billing pause to Neon Postgres failed
 const DEFAULT_BILLING_STATE: BillingPauseState = { pendingPauseReason: null };
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -440,7 +438,7 @@ export async function handleExtractRequest(
   }
 
   // Fail closed if persistent counter store is not configured
-  const usageStore = deps.usageStore ?? createUsageStoreFromEnv(env, deps.fetchImpl);
+  const usageStore = deps.usageStore ?? createUsageStoreFromEnv(env);
   if (!usageStore) {
     return jsonResponse(
       503,
@@ -452,8 +450,8 @@ export async function handleExtractRequest(
     );
   }
 
-  // If this instance previously failed to persist a billing pause to Redis, keep it paused
-  // and retry persisting the pause so all other instances learn about it as soon as Redis recovers.
+  // If this instance previously failed to persist a billing pause to Neon Postgres, keep it paused
+  // and retry persisting the pause so all other instances learn about it as soon as Neon Postgres recovers.
   const billingState = deps.billingState ?? DEFAULT_BILLING_STATE;
   if (billingState.pendingPauseReason !== null) {
     try {
@@ -563,7 +561,7 @@ export async function handleExtractRequest(
       } catch {
         persisted = false;
       }
-      // Only keep a local unsynced backstop if Redis did not confirm the pause write.
+      // Only keep a local unsynced backstop if Neon Postgres did not confirm the pause write.
       billingState.pendingPauseReason = persisted ? null : pauseReason;
       return jsonResponse(
         503,
