@@ -316,7 +316,7 @@ export async function handleExtractRequest(
 
   // Fail-closed deployment protection & preview check
   const protection = checkProtection(request, env);
-  if (!protection.ok) {
+  if (protection.ok === false) {
     return jsonResponse(protection.status, { error: protection.message }, corsHeaders);
   }
 

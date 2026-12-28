@@ -12,6 +12,9 @@ try {
     ["-p", "tsconfig.api.json"],
     { stdio: "inherit" }
   );
+  execFileSync(process.execPath, [path.resolve("scripts/verify-vercel-function-types.mjs")], {
+    stdio: "inherit",
+  });
 
   const entryUrl = pathToFileURL(path.join(outDir, "api/extract-study.js")).href;
   const mod = await import(entryUrl);
