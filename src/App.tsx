@@ -79,8 +79,11 @@ export function App() {
   const prevStageRef = useRef<AppStage>(stage);
 
   useEffect(() => {
-    if (prevStageRef.current !== stage && stage === "simulate") {
-      simMainRef.current?.focus();
+    if (prevStageRef.current !== stage) {
+      if (stage === "simulate") {
+        simMainRef.current?.focus({ preventScroll: true });
+      }
+      window.scrollTo(0, 0);
     }
     prevStageRef.current = stage;
   }, [stage]);

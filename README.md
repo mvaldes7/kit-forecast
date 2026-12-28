@@ -29,7 +29,7 @@ Clinical trial sample collection, routing, and Monte Carlo logistics simulator f
 Kit Forecast serves both the Vite frontend and a Node.js Vercel Function (`/api/extract-study`) from a single Vercel project, reusing the shared `parseStudy()` and `normalizeExtractionPayload()` boundaries.
 
 1. **Stage 1 — Setup & intake:** Upload a lab manual PDF, Word `.docx`, or plain-text file (validated by format and **4 MB max**, comfortably under Vercel Hobby's 4.5 MB request body limit) and configure enrollment specs, or open the fictional `AURORA-301` study, upload a study JSON, or try the mocked fictional `HELIOS-204` lab manual demo.
-2. **Review & Correct gate:** Extracted visits, tube codes, storage rules, stability windows, and aliquot routes open with source citations, flagged missing/uncertain fields, per-field semantic edit indicators, and live `parseStudy()` schema validation. Simulation runs only after user approval.
+2. **Review & Correct gate:** Extracted visits, tube codes, storage rules, stability windows, and aliquot routes open with source citations, flagged missing/uncertain fields, per-field semantic edit indicators, and live `parseStudy()` schema validation. Users can accept or correct each flag and edit visit and tube-type fields when extraction was wrong. Simulation runs only after user approval.
 3. **Stage 2 — Interactive simulator:** Full timeline, sample flow diagram, inspector, expand view for the time lapse, and live enrollment/loss controls (with edited-field indicator carried from review).
 
 ### Privacy & data handling
