@@ -110,6 +110,8 @@ Items marked **Proposed** are ideas that Mike has not decided on yet.
 | M7-2 | Proposed: compare scenarios, such as different enrollment speeds or loss assumptions | Feature | Planned (proposed) |
 | M7-3 | Proposed: optional recollection when a lost sample can be redrawn under the protocol | Feature | Planned (proposed) |
 | M7-4 | Proposed: calibrate loss rates from a team's historical data instead of default assumptions | Feature | Planned (proposed) |
+| M7-5 | Proposed: expand view on the time lapse so users can make the play/pause/scrub timeline the primary element on the screen | Feature | Proposed |
+| M7-6 | Proposed: tube-code-specific loss rates, because some sample tube codes may be more vulnerable (for example Tube #1 assumed 3%, Tube #2 as high as 9%). Distinct from M7-4 (historical calibration of defaults). Needs analysis/research before deciding whether and how to model this; keep Proposed until Mike decides | Feature | Proposed |
 
 ## Open questions for Mike (from `docs/scope.md` section 9)
 
