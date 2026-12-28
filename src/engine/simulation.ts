@@ -1,6 +1,12 @@
 import type { LossAssumptions, StorageCondition, StudyPlan } from "../study/types";
 import type { ForecastResult, PlannedPrimaryTube, PlannedShipment } from "./forecast";
 import { hashDraw } from "./prng";
+import {
+  isStabilityExpired,
+  sampleDwellHours,
+  typicalInboundDwellHours,
+  typicalOutboundDwellHours,
+} from "./stability";
 
 export type LossStage =
   | "missed_collection"
@@ -59,6 +65,7 @@ export interface TracedAliquot {
   outboundShipmentId: string | null;
   status: "usable" | "lost_pre_split_cascade" | "lost_post_split";
   lossStage: LossStage | null;
+  receiptDwellHours: number | null;
 }
 
 export interface TracedPrimaryTube {
@@ -77,6 +84,7 @@ export interface TracedPrimaryTube {
   inboundShipmentId: string;
   status: "usable" | "lost_pre_split" | "partial_aliquot_loss";
   preSplitLossStage: LossStage | null;
+  inboundDwellHours: number | null;
   childItems: TracedAliquot[];
 }
 
@@ -249,6 +257,9 @@ function runSingleIteration(
       })
     : [];
 
+  const typicalInbound = typicalInboundDwellHours(assumptions);
+  const typicalOutbound = typicalOutboundDwellHours(assumptions);
+
   const evaluatePrimaryTube = (tube: PlannedPrimaryTube): void => {
     const wt = captureTrace ? weeklyTrace[tube.weekIndex] : null;
 
@@ -281,6 +292,7 @@ function runSingleIteration(
           inboundShipmentId: shipmentIdByKey.get(tube.inboundShipmentKey) ?? tube.inboundShipmentKey,
           status: "lost_pre_split",
           preSplitLossStage: "missed_collection",
+          inboundDwellHours: null,
           childItems: tube.childItems.map((c) => ({
             id: c.id,
             parentTubeId: c.parentTubeId,
@@ -294,6 +306,7 @@ function runSingleIteration(
               : null,
             status: "lost_pre_split_cascade",
             lossStage: "missed_collection",
+            receiptDwellHours: null,
           })),
         });
       }
@@ -303,6 +316,13 @@ function runSingleIteration(
     // Tube was collected
     tubesCollected++;
     if (wt) wt.collectedTubes++;
+    const inboundDwellHours = sampleDwellHours(
+      typicalInbound,
+      seed,
+      iteration,
+      tube.id,
+      "dwell_inbound"
+    );
 
     // Stage 2: Site improper storage (pre-split)
     let preSplitStage: LossStage | null = null;
@@ -330,10 +350,8 @@ function runSingleIteration(
         if (hashDraw(seed, iteration, tube.id, "destroyed_pre") < assumptions.destruction) {
           preSplitStage = "destroyed_pre_split";
           failDestruction += tube.childItems.length;
-        } else if (
-          // Stage 5: Stability-window expiry (pre-split)
-          hashDraw(seed, iteration, tube.id, "stability_pre") < assumptions.stabilityExpiry
-        ) {
+        } else if (isStabilityExpired(inboundDwellHours, tube.stabilityHours)) {
+          // Stage 5: Stability-window expiry (pre-split) from inbound dwell vs study hours
           preSplitStage = "stability_expired_pre_split";
           failStability += tube.childItems.length;
         }
@@ -368,6 +386,7 @@ function runSingleIteration(
           inboundShipmentId: shipmentIdByKey.get(tube.inboundShipmentKey) ?? tube.inboundShipmentKey,
           status: "lost_pre_split",
           preSplitLossStage: preSplitStage,
+          inboundDwellHours,
           childItems: tube.childItems.map((c) => ({
             id: c.id,
             parentTubeId: c.parentTubeId,
@@ -381,6 +400,7 @@ function runSingleIteration(
               : null,
             status: "lost_pre_split_cascade",
             lossStage: preSplitStage,
+            receiptDwellHours: null,
           })),
         });
       }
@@ -414,6 +434,7 @@ function runSingleIteration(
           inboundShipmentId: shipmentIdByKey.get(tube.inboundShipmentKey) ?? tube.inboundShipmentKey,
           status: "usable",
           preSplitLossStage: null,
+          inboundDwellHours,
           childItems: [
             {
               id: child.id,
@@ -426,6 +447,7 @@ function runSingleIteration(
               outboundShipmentId: null,
               status: "usable",
               lossStage: null,
+              receiptDwellHours: inboundDwellHours,
             },
           ],
         });
@@ -440,6 +462,7 @@ function runSingleIteration(
 
     for (const child of tube.childItems) {
       let postStage: LossStage | null = null;
+      let receiptDwellHours: number | null = null;
       const outKey = child.outboundShipmentKey as string;
 
       // Post-split Stage 1: Improper storage of aliquot
@@ -463,12 +486,19 @@ function runSingleIteration(
           if (hashDraw(seed, iteration, child.id, "destroyed_post") < assumptions.destruction) {
             postStage = "destroyed_post_split";
             failDestruction++;
-          } else if (
-            // Post-split Stage 4: Stability-window expiry
-            hashDraw(seed, iteration, child.id, "stability_post") < assumptions.stabilityExpiry
-          ) {
-            postStage = "stability_expired_post_split";
-            failStability++;
+          } else {
+            const outboundDwellHours = sampleDwellHours(
+              typicalOutbound,
+              seed,
+              iteration,
+              child.id,
+              "dwell_outbound"
+            );
+            receiptDwellHours = inboundDwellHours + outboundDwellHours;
+            if (isStabilityExpired(receiptDwellHours, child.stabilityHours)) {
+              postStage = "stability_expired_post_split";
+              failStability++;
+            }
           }
         }
       }
@@ -493,6 +523,7 @@ function runSingleIteration(
             outboundShipmentId: shipmentIdByKey.get(outKey) ?? outKey,
             status: "lost_post_split",
             lossStage: postStage,
+            receiptDwellHours,
           });
         }
       } else {
@@ -514,6 +545,7 @@ function runSingleIteration(
             outboundShipmentId: shipmentIdByKey.get(outKey) ?? outKey,
             status: "usable",
             lossStage: null,
+            receiptDwellHours,
           });
         }
       }
@@ -536,6 +568,7 @@ function runSingleIteration(
         inboundShipmentId: shipmentIdByKey.get(tube.inboundShipmentKey) ?? tube.inboundShipmentKey,
         status: anyPostSplitLoss ? "partial_aliquot_loss" : "usable",
         preSplitLossStage: null,
+        inboundDwellHours,
         childItems: tracedChildren,
       });
     }

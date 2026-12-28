@@ -102,6 +102,10 @@ const tinyStudy: StudyPlan = {
     transitLoss: 0,
     destruction: 0,
     stabilityExpiry: 0,
+    siteHoldHours: 0,
+    inboundTransitHours: 0,
+    processingHours: 0,
+    outboundTransitHours: 0,
   },
 };
 

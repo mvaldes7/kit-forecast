@@ -171,7 +171,11 @@ export function buildMockLabManualExtraction(
         improperStorage: 0.015,
         transitLoss: 0.012,
         destruction: 0.008,
-        stabilityExpiry: 0.015,
+        stabilityExpiry: 0,
+        siteHoldHours: 6,
+        inboundTransitHours: 18,
+        processingHours: 6,
+        outboundTransitHours: 18,
       },
     },
     citations: [

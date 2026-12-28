@@ -98,6 +98,10 @@ describe("Gemini extraction prompt schema completeness", () => {
       "transitLoss",
       "destruction",
       "stabilityExpiry",
+      "siteHoldHours",
+      "inboundTransitHours",
+      "processingHours",
+      "outboundTransitHours",
       "UNTRUSTED USER DATA",
     ];
     for (const token of requiredTokens) {

@@ -370,13 +370,48 @@ export function ControlsDrawer({
             value={assumptions.destruction}
             onChange={(v) => onChangeAssumptions({ destruction: v })}
           />
-          <PercentInput
-            id="inp-stability"
-            label="Stability-window expiry"
-            hint="Flat probability applied pre-split and post-split regardless of study stability hours (stability windows are displayed as metadata only in v1)."
-            value={assumptions.stabilityExpiry}
-            onChange={(v) => onChangeAssumptions({ stabilityExpiry: v })}
-          />
+
+          <p className="field-hint">
+            Stability expiry compares sampled handling time with each tube or aliquot’s study
+            stability hours. Each run samples 0.5× to 1.5× these typical hours so late pickup and
+            slow transit appear in the range.
+          </p>
+          <div className="field-row-2">
+            <BufferedNumberInput
+              id="inp-site-hold"
+              label="Site hold (hours)"
+              value={assumptions.siteHoldHours}
+              min={0}
+              max={336}
+              onCommit={(n) => onChangeAssumptions({ siteHoldHours: n })}
+            />
+            <BufferedNumberInput
+              id="inp-inbound-transit"
+              label="Inbound transit (hours)"
+              value={assumptions.inboundTransitHours}
+              min={0}
+              max={336}
+              onCommit={(n) => onChangeAssumptions({ inboundTransitHours: n })}
+            />
+          </div>
+          <div className="field-row-2">
+            <BufferedNumberInput
+              id="inp-processing"
+              label="Central processing (hours)"
+              value={assumptions.processingHours}
+              min={0}
+              max={336}
+              onCommit={(n) => onChangeAssumptions({ processingHours: n })}
+            />
+            <BufferedNumberInput
+              id="inp-outbound-transit"
+              label="Outbound transit (hours)"
+              value={assumptions.outboundTransitHours}
+              min={0}
+              max={336}
+              onCommit={(n) => onChangeAssumptions({ outboundTransitHours: n })}
+            />
+          </div>
 
           <div className="field-row-2">
             <BufferedNumberInput
@@ -421,8 +456,9 @@ export function ControlsDrawer({
             Transit loss is drawn once per shipment.
           </li>
           <li>
-            <strong>Stability windows (v1):</strong> Stability hours from the study plan are shown
-            as sample metadata; stability expiry currently uses the flat probability set above.
+            <strong>Stability windows:</strong> Inbound dwell (site hold + inbound transit) is
+            checked against the parent tube window before aliquoting. Total dwell through outbound
+            transit is checked against each aliquot window. Equal hours still count as in window.
           </li>
           <li>
             <strong>Seeded reproducibility:</strong> Random draws are keyed by seed, run, entity ID,

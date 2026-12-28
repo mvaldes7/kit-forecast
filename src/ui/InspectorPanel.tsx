@@ -6,7 +6,7 @@ import {
   type TracedShipment,
 } from "../engine/simulation";
 import { STORAGE_LABELS, type StudyPlan } from "../study/types";
-import { formatFullUtcDate, formatInt } from "./format";
+import { formatFullUtcDate, formatHours, formatInt } from "./format";
 
 interface InspectorPanelProps {
   study: StudyPlan;
@@ -231,6 +231,15 @@ export function InspectorPanel({
                       {STORAGE_LABELS[activeTube.storageCondition]} · {activeTube.stabilityHours} h
                     </dd>
                   </div>
+                  {activeTube.inboundDwellHours !== null ? (
+                    <div>
+                      <dt>Inbound dwell</dt>
+                      <dd className="tabular-nums">
+                        {formatHours(activeTube.inboundDwellHours)} of {activeTube.stabilityHours} h
+                        window
+                      </dd>
+                    </div>
+                  ) : null}
                 </dl>
 
                 {activeTube.preSplitLossStage ? (
@@ -278,6 +287,13 @@ export function InspectorPanel({
                         </div>
                         <div className="lineage-item-meta">
                           {STORAGE_LABELS[child.storageCondition]} · {child.stabilityHours} h
+                          {child.receiptDwellHours !== null ? (
+                            <>
+                              {" "}
+                              · Dwell{" "}
+                              <span className="tabular-nums">{formatHours(child.receiptDwellHours)}</span>
+                            </>
+                          ) : null}
                           {child.outboundShipmentId ? (
                             <>
                               {" "}

@@ -65,6 +65,12 @@ export interface EnrollmentParams {
   dropoutRate: number; // 0..0.9
 }
 
+export const DEFAULT_SITE_HOLD_HOURS = 6;
+export const DEFAULT_INBOUND_TRANSIT_HOURS = 18;
+export const DEFAULT_PROCESSING_HOURS = 6;
+export const DEFAULT_OUTBOUND_TRANSIT_HOURS = 18;
+export const MAX_DWELL_HOURS = 336;
+
 export interface LossAssumptions {
   seed: number;
   iterations: number;
@@ -72,7 +78,15 @@ export interface LossAssumptions {
   improperStorage: number; // 0..1
   transitLoss: number; // 0..1 (per shipment)
   destruction: number; // 0..1
+  /**
+   * Retained for schemaVersion 1 JSON compatibility. Stability expiry is
+   * modeled from dwell hours vs study stability windows, not this probability.
+   */
   stabilityExpiry: number; // 0..1
+  siteHoldHours: number;
+  inboundTransitHours: number;
+  processingHours: number;
+  outboundTransitHours: number;
 }
 
 export interface StudyPlan {
