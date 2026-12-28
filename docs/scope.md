@@ -88,6 +88,7 @@ Both groups look at the same study plan from different ends of the sample journe
 - A weekly timeline that can switch between grouping by tube code (original primary tubes) and grouping by destination (destination items / aliquots), plus an accessible table alternative.
 - A visual flow of samples from collection through processing and shipment to each destination.
 - Playback controls: play, pause and scrub through time, driven from a single precomputed trace.
+- Expand view: enlarge the time lapse (playback plus sample journey flow) so it is the primary element on the screen; exit with the button or Escape.
 - Inspect a sample or shipment to see its lineage and what happened to it.
 
 ### 6.7 Stack

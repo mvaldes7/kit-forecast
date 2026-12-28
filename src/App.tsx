@@ -15,6 +15,13 @@ import { KpiStrip } from "./ui/KpiStrip";
 import { PlaybackBar } from "./ui/PlaybackBar";
 import { SetupScreen } from "./ui/SetupScreen";
 import { StudyEditorModal } from "./ui/StudyEditorModal";
+import {
+  COLLAPSE_VIEW_STATUS,
+  EXPAND_VIEW_STATUS,
+  TIME_LAPSE_STAGE_ID,
+  appShellClassName,
+  timeLapseStageClassName,
+} from "./ui/timeLapseExpand";
 import { WeeklyTimeline, type TimelineGroupMode } from "./ui/WeeklyTimeline";
 
 function loadBundledStudy(): StudyPlan {
@@ -47,6 +54,8 @@ export function App() {
 
   const [editorOpen, setEditorOpen] = useState<boolean>(false);
   const [controlsOpen, setControlsOpen] = useState<boolean>(false);
+  const [timeLapseExpanded, setTimeLapseExpanded] = useState<boolean>(false);
+  const [expandStatus, setExpandStatus] = useState<string>("");
 
   const deferredEnrollment = useDeferredValue(enrollment);
   const deferredAssumptions = useDeferredValue(assumptions);
@@ -130,6 +139,34 @@ export function App() {
     setCurrentWeekIndex(idx);
   }, []);
 
+  const handleToggleTimeLapseExpand = useCallback(() => {
+    if (timeLapseExpanded) {
+      setTimeLapseExpanded(false);
+      setExpandStatus(COLLAPSE_VIEW_STATUS);
+      return;
+    }
+    setTimeLapseExpanded(true);
+    setExpandStatus(EXPAND_VIEW_STATUS);
+    setControlsOpen(false);
+  }, [timeLapseExpanded]);
+
+  useEffect(() => {
+    if (!timeLapseExpanded || editorOpen || stage !== "simulate") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      setTimeLapseExpanded(false);
+      setExpandStatus(COLLAPSE_VIEW_STATUS);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [timeLapseExpanded, editorOpen, stage]);
+
+  useEffect(() => {
+    if (!timeLapseExpanded) return;
+    window.scrollTo(0, 0);
+  }, [timeLapseExpanded]);
+
   const enterSimulator = useCallback(
     (nextStudy: StudyPlan, keepCurrentEnrollment: boolean, nextEditedPaths: string[] = []) => {
       setStudy(nextStudy);
@@ -142,6 +179,8 @@ export function App() {
       setSelectedDestinationId(null);
       setCurrentWeekIndex(0);
       setIsPlaying(false);
+      setTimeLapseExpanded(false);
+      setExpandStatus("");
       setPendingExtraction(null);
       setStage("simulate");
     },
@@ -168,10 +207,13 @@ export function App() {
   }, []);
 
   return (
-    <div className="app-shell">
+    <div className={appShellClassName(stage === "simulate" && timeLapseExpanded)}>
       <a href="#main-content" className="skip-link">
         Skip to content
       </a>
+      <div className="sr-only" aria-live="polite">
+        {expandStatus}
+      </div>
 
       <Header
         stage={stage}
@@ -179,12 +221,15 @@ export function App() {
         editedFieldPaths={editedFieldPaths}
         onGoToSetup={() => {
           setIsPlaying(false);
+          setTimeLapseExpanded(false);
+          setExpandStatus("");
           setStage("setup");
         }}
         onOpenEditor={() => setEditorOpen(true)}
         onToggleControls={() => setControlsOpen((prev) => !prev)}
         controlsOpen={controlsOpen}
         onResetDefaults={handleResetDefaults}
+        timeLapseExpanded={stage === "simulate" && timeLapseExpanded}
       />
 
       {stage === "setup" ? (
@@ -219,54 +264,66 @@ export function App() {
               </section>
             ) : forecastResult && forecastResult.ok && simulation ? (
               <>
-                <KpiStrip forecast={forecastResult} simulation={simulation} />
+                <div hidden={timeLapseExpanded}>
+                  <KpiStrip forecast={forecastResult} simulation={simulation} />
+                </div>
 
-                <PlaybackBar
-                  weekly={forecastResult.weekly}
-                  currentWeekIndex={clampedWeekIndex}
-                  isPlaying={isPlaying}
-                  cumulativeMode={cumulativeMode}
-                  onPlayToggle={handlePlayToggle}
-                  onSelectWeek={handleSelectWeek}
-                  onToggleCumulative={setCumulativeMode}
-                />
+                <div
+                  id={TIME_LAPSE_STAGE_ID}
+                  className={timeLapseStageClassName(timeLapseExpanded)}
+                >
+                  <PlaybackBar
+                    weekly={forecastResult.weekly}
+                    currentWeekIndex={clampedWeekIndex}
+                    isPlaying={isPlaying}
+                    cumulativeMode={cumulativeMode}
+                    expanded={timeLapseExpanded}
+                    onPlayToggle={handlePlayToggle}
+                    onSelectWeek={handleSelectWeek}
+                    onToggleCumulative={setCumulativeMode}
+                    onToggleExpand={handleToggleTimeLapseExpand}
+                  />
 
-                <FlowDiagram
-                  study={study}
-                  trace={simulation.representativeTrace}
-                  currentWeekIndex={clampedWeekIndex}
-                  cumulativeMode={cumulativeMode}
-                  selectedDestinationId={selectedDestinationId}
-                  onSelectDestination={setSelectedDestinationId}
-                />
+                  <FlowDiagram
+                    study={study}
+                    trace={simulation.representativeTrace}
+                    currentWeekIndex={clampedWeekIndex}
+                    cumulativeMode={cumulativeMode}
+                    selectedDestinationId={selectedDestinationId}
+                    expanded={timeLapseExpanded}
+                    onSelectDestination={setSelectedDestinationId}
+                  />
+                </div>
 
-                <WeeklyTimeline
-                  study={study}
-                  forecast={forecastResult}
-                  groupMode={groupMode}
-                  selectedSite={
-                    selectedSite === "all" || forecastResult.sites.includes(selectedSite)
-                      ? selectedSite
-                      : "all"
-                  }
-                  currentWeekIndex={clampedWeekIndex}
-                  onChangeGroupMode={setGroupMode}
-                  onChangeSite={setSelectedSite}
-                  onSelectWeek={handleSelectWeek}
-                />
+                <div className="sim-secondary-stack" hidden={timeLapseExpanded}>
+                  <WeeklyTimeline
+                    study={study}
+                    forecast={forecastResult}
+                    groupMode={groupMode}
+                    selectedSite={
+                      selectedSite === "all" || forecastResult.sites.includes(selectedSite)
+                        ? selectedSite
+                        : "all"
+                    }
+                    currentWeekIndex={clampedWeekIndex}
+                    onChangeGroupMode={setGroupMode}
+                    onChangeSite={setSelectedSite}
+                    onSelectWeek={handleSelectWeek}
+                  />
 
-                <InspectorPanel
-                  study={study}
-                  trace={simulation.representativeTrace}
-                  currentWeekIndex={clampedWeekIndex}
-                  selectedDestinationId={selectedDestinationId}
-                />
+                  <InspectorPanel
+                    study={study}
+                    trace={simulation.representativeTrace}
+                    currentWeekIndex={clampedWeekIndex}
+                    selectedDestinationId={selectedDestinationId}
+                  />
 
-                <DestinationTable
-                  study={study}
-                  simulation={simulation}
-                  totalWeeks={forecastResult.totalWeeks}
-                />
+                  <DestinationTable
+                    study={study}
+                    simulation={simulation}
+                    totalWeeks={forecastResult.totalWeeks}
+                  />
+                </div>
               </>
             ) : null}
           </main>
@@ -275,7 +332,7 @@ export function App() {
             enrollment={enrollment}
             assumptions={assumptions}
             forecast={forecastResult && forecastResult.ok ? forecastResult : null}
-            open={controlsOpen}
+            open={controlsOpen && !timeLapseExpanded}
             onChangeEnrollment={handleChangeEnrollment}
             onChangeAssumptions={handleChangeAssumptions}
           />
