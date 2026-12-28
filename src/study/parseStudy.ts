@@ -1,4 +1,9 @@
 import {
+  DEFAULT_INBOUND_TRANSIT_HOURS,
+  DEFAULT_OUTBOUND_TRANSIT_HOURS,
+  DEFAULT_PROCESSING_HOURS,
+  DEFAULT_SITE_HOLD_HOURS,
+  MAX_DWELL_HOURS,
   MAX_STUDY_UPLOAD_BYTES,
   type AliquotSpec,
   type DestinationSpec,
@@ -92,6 +97,10 @@ const ASSUMPTION_KEYS = new Set([
   "transitLoss",
   "destruction",
   "stabilityExpiry",
+  "siteHoldHours",
+  "inboundTransitHours",
+  "processingHours",
+  "outboundTransitHours",
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -158,6 +167,34 @@ function readPositiveInt(
     return 1;
   }
   return val;
+}
+
+function readNonNegativeNumber(
+  obj: Record<string, unknown>,
+  key: string,
+  path: string,
+  errors: StudyValidationError[],
+  max: number,
+  fallback: number
+): number {
+  if (!(key in obj)) return fallback;
+  const val = obj[key];
+  if (typeof val !== "number" || !Number.isFinite(val) || val < 0 || val > max) {
+    errors.push({ path, message: `Must be a number between 0 and ${max}.` });
+    return fallback;
+  }
+  return val;
+}
+
+function readOptionalProbability(
+  obj: Record<string, unknown>,
+  key: string,
+  path: string,
+  errors: StudyValidationError[],
+  fallback = 0
+): number {
+  if (!(key in obj)) return fallback;
+  return readProbability(obj, key, path, errors);
 }
 
 function readProbability(
@@ -606,7 +643,11 @@ export function parseStudy(input: unknown): ParseStudyResult {
     improperStorage: 0.015,
     transitLoss: 0.012,
     destruction: 0.008,
-    stabilityExpiry: 0.015,
+    stabilityExpiry: 0,
+    siteHoldHours: DEFAULT_SITE_HOLD_HOURS,
+    inboundTransitHours: DEFAULT_INBOUND_TRANSIT_HOURS,
+    processingHours: DEFAULT_PROCESSING_HOURS,
+    outboundTransitHours: DEFAULT_OUTBOUND_TRANSIT_HOURS,
   };
 
   if (!isRecord(input.defaultAssumptions)) {
@@ -641,11 +682,43 @@ export function parseStudy(input: unknown): ParseStudyResult {
       ),
       transitLoss: readProbability(a, "transitLoss", "defaultAssumptions.transitLoss", errors),
       destruction: readProbability(a, "destruction", "defaultAssumptions.destruction", errors),
-      stabilityExpiry: readProbability(
+      stabilityExpiry: readOptionalProbability(
         a,
         "stabilityExpiry",
         "defaultAssumptions.stabilityExpiry",
         errors
+      ),
+      siteHoldHours: readNonNegativeNumber(
+        a,
+        "siteHoldHours",
+        "defaultAssumptions.siteHoldHours",
+        errors,
+        MAX_DWELL_HOURS,
+        DEFAULT_SITE_HOLD_HOURS
+      ),
+      inboundTransitHours: readNonNegativeNumber(
+        a,
+        "inboundTransitHours",
+        "defaultAssumptions.inboundTransitHours",
+        errors,
+        MAX_DWELL_HOURS,
+        DEFAULT_INBOUND_TRANSIT_HOURS
+      ),
+      processingHours: readNonNegativeNumber(
+        a,
+        "processingHours",
+        "defaultAssumptions.processingHours",
+        errors,
+        MAX_DWELL_HOURS,
+        DEFAULT_PROCESSING_HOURS
+      ),
+      outboundTransitHours: readNonNegativeNumber(
+        a,
+        "outboundTransitHours",
+        "defaultAssumptions.outboundTransitHours",
+        errors,
+        MAX_DWELL_HOURS,
+        DEFAULT_OUTBOUND_TRANSIT_HOURS
       ),
     };
   }

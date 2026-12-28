@@ -28,6 +28,15 @@ export function formatPct(value: number): string {
   return `${pctFmt.format(value)}%`;
 }
 
+const hoursFmt = new Intl.NumberFormat("en-US", {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+
+export function formatHours(value: number): string {
+  return `${hoursFmt.format(value)} h`;
+}
+
 export function formatShortUtcDate(isoDate: string): string {
   const [y, m, d] = isoDate.split("-").map(Number);
   return shortDateFmt.format(new Date(Date.UTC(y, m - 1, d)));

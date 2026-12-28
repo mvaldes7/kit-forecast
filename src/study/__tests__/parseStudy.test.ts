@@ -33,6 +33,32 @@ describe("parseStudy", () => {
     }
   });
 
+  it("fills default dwell hours when they are omitted from JSON", () => {
+    const copy = structuredClone(fictionalStudy) as {
+      defaultAssumptions: Record<string, unknown>;
+    };
+    delete copy.defaultAssumptions.siteHoldHours;
+    delete copy.defaultAssumptions.inboundTransitHours;
+    delete copy.defaultAssumptions.processingHours;
+    delete copy.defaultAssumptions.outboundTransitHours;
+    const result = parseStudy(copy);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.study.defaultAssumptions.siteHoldHours).toBe(6);
+      expect(result.study.defaultAssumptions.inboundTransitHours).toBe(18);
+    }
+  });
+
+  it("rejects dwell hours above the 336 hour cap", () => {
+    const copy = structuredClone(fictionalStudy);
+    copy.defaultAssumptions.inboundTransitHours = 400;
+    const result = parseStudy(copy);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.errors.map((e) => e.path)).toContain("defaultAssumptions.inboundTransitHours");
+    }
+  });
+
   it("rejects probabilities outside [0, 1] and invalid dates", () => {
     const bad = structuredClone(fictionalStudy);
     bad.defaultAssumptions.transitLoss = 1.5;

@@ -44,6 +44,10 @@ describe("runMonteCarloSimulation", () => {
       transitLoss: 0,
       destruction: 0,
       stabilityExpiry: 0,
+      siteHoldHours: 0,
+      inboundTransitHours: 0,
+      processingHours: 0,
+      outboundTransitHours: 0,
     };
 
     const sim = runMonteCarloSimulation(study, forecast, zeroLoss);
@@ -73,6 +77,10 @@ describe("runMonteCarloSimulation", () => {
       transitLoss: 0,
       destruction: 0,
       stabilityExpiry: 0,
+      siteHoldHours: 0,
+      inboundTransitHours: 0,
+      processingHours: 0,
+      outboundTransitHours: 0,
     };
 
     const sim = runMonteCarloSimulation(study, forecast, allMissed);
@@ -141,5 +149,96 @@ describe("runMonteCarloSimulation", () => {
         expect(shp.deliveredItems).toBe(shp.dispatchedItems);
       }
     }
+  });
+
+  it("expires samples when realized dwell exceeds study stability hours even with other losses at 0", () => {
+    const base = getBundledStudy();
+    const study: StudyPlan = {
+      ...base,
+      visits: [
+        {
+          id: "SCR",
+          name: "Screening",
+          dayOffset: -1,
+          isScreening: true,
+          collections: [
+            {
+              tubeCode: base.tubeTypes[0].code,
+              tubesPerVisit: 1,
+              storageCondition: "refrigerated",
+              stabilityHours: 1,
+              routing: { mode: "direct", destinationId: base.destinations[0].id },
+            },
+          ],
+        },
+      ],
+    };
+    const forecast = buildForecast(study, {
+      ...study.defaultEnrollment,
+      subjectCount: 6,
+      siteCount: 2,
+      enrollmentWeeks: 1,
+      screeningFailureRate: 0,
+      dropoutRate: 0,
+    });
+    expect(forecast.ok).toBe(true);
+    if (!forecast.ok) return;
+
+    const longDwell: LossAssumptions = {
+      seed: 11,
+      iterations: 20,
+      missedCollection: 0,
+      improperStorage: 0,
+      transitLoss: 0,
+      destruction: 0,
+      stabilityExpiry: 0,
+      siteHoldHours: 12,
+      inboundTransitHours: 12,
+      processingHours: 0,
+      outboundTransitHours: 0,
+    };
+
+    const sim = runMonteCarloSimulation(study, forecast, longDwell);
+    expect(sim.usableDestinationItems.p50).toBe(0);
+    expect(sim.failureBreakdown.stabilityExpiry.p50).toBe(forecast.totalDestinationItems);
+
+    const expired = sim.representativeTrace.tubes.filter(
+      (t) => t.preSplitLossStage === "stability_expired_pre_split"
+    );
+    expect(expired.length).toBe(forecast.totalPrimaryTubes);
+    for (const tube of expired) {
+      expect(tube.inboundDwellHours).not.toBeNull();
+      if (tube.inboundDwellHours !== null) {
+        expect(tube.inboundDwellHours).toBeGreaterThan(tube.stabilityHours);
+      }
+    }
+  });
+
+  it("does not use the leftover stabilityExpiry probability when dwell fits the window", () => {
+    const study = getBundledStudy();
+    const forecast = buildForecast(study, {
+      ...study.defaultEnrollment,
+      subjectCount: 8,
+      siteCount: 2,
+    });
+    expect(forecast.ok).toBe(true);
+    if (!forecast.ok) return;
+
+    const sim = runMonteCarloSimulation(study, forecast, {
+      seed: 99,
+      iterations: 25,
+      missedCollection: 0,
+      improperStorage: 0,
+      transitLoss: 0,
+      destruction: 0,
+      stabilityExpiry: 1,
+      siteHoldHours: 0,
+      inboundTransitHours: 0,
+      processingHours: 0,
+      outboundTransitHours: 0,
+    });
+
+    expect(sim.usableDestinationItems.p50).toBe(forecast.totalDestinationItems);
+    expect(sim.failureBreakdown.stabilityExpiry.p50).toBe(0);
   });
 });

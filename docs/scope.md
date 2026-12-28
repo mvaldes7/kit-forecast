@@ -79,7 +79,7 @@ Both groups look at the same study plan from different ends of the sample journe
   - improper storage
   - loss in transit (applied per shipment so all items in a lost shipment fail together)
   - destruction
-  - stability expiry (applied as a flat probability pre-split and post-split in v1; study stability hours are displayed as metadata, with stability-hour-driven simulation planned later)
+  - stability expiry (inbound dwell vs parent-tube stability hours before aliquoting; total dwell through outbound transit vs each aliquot window; typical handling hours are editable assumptions, with each run sampling 0.5× to 1.5×)
 - Every probability is labeled as a fictional assumption until a team supplies its own data.
 - Results show the median and the 10th to 90th percentile range across simulated runs for tubes collected, shipments, and usable samples received at each destination.
 
