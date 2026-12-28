@@ -42,6 +42,57 @@ describe("flagHandling", () => {
     expect(isFlagCorrected("visits[0].dayOffset", ["visits[1].dayOffset"])).toBe(false);
   });
 
+  it("does not treat array-slot splices as correcting a later indexed flag", () => {
+    expect(
+      isFlagCorrected("visits[2].collections[0].routing.aliquots[0].stabilityHoursOverride", [
+        "visits[2]",
+      ])
+    ).toBe(false);
+    expect(isFlagCorrected("visits[0].dayOffset", ["visits[0]"])).toBe(false);
+    expect(isFlagCorrected("study.visits", ["visits[2]"])).toBe(true);
+    expect(
+      isFlagCorrected("visits[2].collections[0].routing.aliquots[0].stabilityHoursOverride", [
+        "visits[2].collections[0].routing.aliquots[0].stabilityHoursOverride",
+      ])
+    ).toBe(true);
+  });
+
+  it("does not auto-correct an indexed flag when a different visit occupies that index", () => {
+    const original = {
+      visits: [
+        { id: "SCR", dayOffset: -10 },
+        { id: "W1D1", dayOffset: 1 },
+        { id: "W12", dayOffset: 85 },
+      ],
+    };
+    const afterRemovingScreening = {
+      visits: [
+        { id: "W1D1", dayOffset: 1 },
+        { id: "W12", dayOffset: 85 },
+      ],
+    };
+    expect(
+      isFlagCorrected(
+        "visits[0].dayOffset",
+        ["visits[0].dayOffset"],
+        original,
+        afterRemovingScreening
+      )
+    ).toBe(false);
+    expect(
+      isFlagCorrected("visits[0].dayOffset", ["visits[0].dayOffset"], original, {
+        visits: [
+          { id: "SCR", dayOffset: 0 },
+          { id: "W1D1", dayOffset: 1 },
+          { id: "W12", dayOffset: 85 },
+        ],
+      })
+    ).toBe(true);
+    expect(
+      isFlagCorrected("study.visits", ["visits[0]"], original, afterRemovingScreening)
+    ).toBe(true);
+  });
+
   it("routes flags to the visit editor, tube editor, or JSON", () => {
     expect(flagEditorTarget("study.visits")).toBe("visits");
     expect(flagEditorTarget("visits[2].collections[0].routing")).toBe("visits");

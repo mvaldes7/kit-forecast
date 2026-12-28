@@ -126,10 +126,13 @@ export function ExtractionReviewPanel({
     if (next) setDraftText(next);
   };
 
+  const currentDraft = rawParsed.ok ? rawParsed.value : undefined;
   const openFlagCount = countOpenFlags(
     extraction.uncertainFields,
     editedPaths,
-    acceptedFlagKeys
+    acceptedFlagKeys,
+    initialDraftObj,
+    currentDraft
   );
   const hasFlags = extraction.uncertainFields.length > 0;
   const canApprove = parsed.ok && openFlagCount === 0;
@@ -168,7 +171,7 @@ export function ExtractionReviewPanel({
     setAcceptedFlagKeys((prev) => {
       const next = new Set(prev);
       for (const flag of extraction.uncertainFields) {
-        if (resolveFlagStatus(flag, editedPaths, next) === "open") {
+        if (resolveFlagStatus(flag, editedPaths, next, initialDraftObj, currentDraft) === "open") {
           next.add(flagKey(flag));
         }
       }
@@ -318,7 +321,13 @@ export function ExtractionReviewPanel({
             <ul className="flag-list">
               {extraction.uncertainFields.map((flag, idx) => {
                 const key = flagKey(flag);
-                const status = resolveFlagStatus(flag, editedPaths, acceptedFlagKeys);
+                const status = resolveFlagStatus(
+                  flag,
+                  editedPaths,
+                  acceptedFlagKeys,
+                  initialDraftObj,
+                  currentDraft
+                );
                 const statusClass =
                   status === "corrected"
                     ? "status-usable"

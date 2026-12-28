@@ -104,4 +104,57 @@ describe("reviewDraft visit and tube edits", () => {
       );
     }
   });
+
+  it("leaves other tubes' collections alone when renaming a committed code", () => {
+    const extraction = buildMockLabManualExtraction(enrollment);
+    const text = JSON.stringify(extraction.studyDraft, null, 2);
+    const next = applyDraftUpdate(text, (draft) => {
+      setTubeTypeField(draft, 0, "code", "K2-PL-B");
+    });
+    const parsed = parseStudy(JSON.parse(next as string));
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.study.visits[1].collections[1].tubeCode).toBe("SST-5ML");
+    }
+  });
+
+  it("does not rename collections when the new tube code is empty", () => {
+    const extraction = buildMockLabManualExtraction(enrollment);
+    const text = JSON.stringify(extraction.studyDraft, null, 2);
+    const next = applyDraftUpdate(text, (draft) => {
+      setTubeTypeField(draft, 0, "code", "");
+      setTubeTypeField(draft, 0, "code", "K2-PL-B");
+    });
+    const parsed = parseStudy(JSON.parse(next as string));
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.study.tubeTypes[0].code).toBe("K2-PL-B");
+      expect(parsed.study.visits[0].collections[0].tubeCode).toBe("K2-PL-B");
+    }
+  });
+
+  it("drops a stale loss override when the destination code already has one", () => {
+    const extraction = buildMockLabManualExtraction(enrollment);
+    const draft = parseDraftRecord(JSON.stringify(extraction.studyDraft));
+    expect(draft).not.toBeNull();
+    if (!draft) return;
+    draft.defaultAssumptions = {
+      ...(draft.defaultAssumptions as Record<string, unknown>),
+      tubeLossOverrides: {
+        "EDTA-6ML": { missedCollection: 0.04 },
+        "SST-5ML": { missedCollection: 0.09 },
+      },
+    };
+    const text = JSON.stringify(draft, null, 2);
+    const next = applyDraftUpdate(text, (nextDraft) => {
+      setTubeTypeField(nextDraft, 0, "code", "SST-5ML");
+    });
+    const parsedDraft = parseDraftRecord(next as string);
+    expect(parsedDraft).not.toBeNull();
+    if (!parsedDraft) return;
+    const assumptions = parsedDraft.defaultAssumptions as Record<string, unknown>;
+    const overrides = assumptions.tubeLossOverrides as Record<string, unknown>;
+    expect(overrides["EDTA-6ML"]).toBeUndefined();
+    expect(overrides["SST-5ML"]).toEqual({ missedCollection: 0.09 });
+  });
 });

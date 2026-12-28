@@ -340,12 +340,23 @@ export function setTubeTypeField(
 ): void {
   const tube = recordAt(tubeTypeList(draft), tubeIndex);
   if (!tube) return;
-  if (key === "code" && typeof value === "string" && typeof tube.code === "string" && tube.code !== value) {
-    renameTubeCode(draft, tube.code, value);
+  if (key === "code") {
+    if (typeof value !== "string" || value.trim() === "") return;
+    const nextCode = value.trim();
+    const previous = typeof tube.code === "string" ? tube.code : "";
+    if (previous !== nextCode) {
+      renameTubeCode(draft, previous, nextCode);
+    }
+    tube.code = nextCode;
+    return;
   }
   tube[key] = value;
 }
 
+/**
+ * Retarget collections and optional loss overrides from one committed tube code
+ * to another. Callers must pass complete codes (not keystroke prefixes).
+ */
 export function renameTubeCode(draft: Record<string, unknown>, from: string, to: string): void {
   if (!from || !to || from === to) return;
   for (const visit of visitList(draft) ?? []) {
@@ -361,10 +372,11 @@ export function renameTubeCode(draft: Record<string, unknown>, from: string, to:
     isDraftRecord(draft.defaultAssumptions.tubeLossOverrides)
   ) {
     const overrides = draft.defaultAssumptions.tubeLossOverrides;
-    if (Object.prototype.hasOwnProperty.call(overrides, from) && !Object.prototype.hasOwnProperty.call(overrides, to)) {
+    if (!Object.prototype.hasOwnProperty.call(overrides, from)) return;
+    if (!Object.prototype.hasOwnProperty.call(overrides, to)) {
       overrides[to] = overrides[from];
-      delete overrides[from];
     }
+    delete overrides[from];
   }
 }
 

@@ -39,10 +39,13 @@ interface ReviewNumberFieldProps {
   value: number | undefined;
   min: number;
   max: number;
-  step?: number;
   integer?: boolean;
   optional?: boolean;
   onCommit: (val: number | undefined) => void;
+}
+
+function originalNumberText(value: number | undefined): string {
+  return value === undefined ? "" : String(value);
 }
 
 function ReviewNumberField({
@@ -51,36 +54,26 @@ function ReviewNumberField({
   value,
   min,
   max,
-  step = 1,
   integer = true,
   optional = false,
   onCommit,
 }: ReviewNumberFieldProps) {
-  const [text, setText] = useState(value === undefined ? "" : String(value));
+  const [text, setText] = useState(originalNumberText(value));
   const [focused, setFocused] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!focused) {
-      setText(value === undefined ? "" : String(value));
+      setText(originalNumberText(value));
       setError(null);
     }
   }, [value, focused]);
 
-  const commitOptionalEmpty = () => {
-    if (optional) {
-      setError(null);
-      onCommit(undefined);
-      return true;
-    }
-    return false;
-  };
-
   const handleChange = (raw: string) => {
     setText(raw);
     const trimmed = raw.trim();
-    if (trimmed === "") {
-      if (optional) {
+    if (trimmed === "" || trimmed === "-" || trimmed === "." || trimmed === "-.") {
+      if (optional && trimmed === "") {
         setError(null);
         return;
       }
@@ -103,25 +96,30 @@ function ReviewNumberField({
   const handleBlur = () => {
     setFocused(false);
     const trimmed = text.trim();
+    const original = originalNumberText(value);
     if (trimmed === "") {
-      if (commitOptionalEmpty()) {
+      if (optional) {
+        setError(null);
+        onCommit(undefined);
         setText("");
         return;
       }
-      setText(value === undefined ? "" : String(value));
+      setText(original);
       setError(null);
       return;
     }
     const parsed = Number(trimmed);
     if (!Number.isFinite(parsed) || (integer && !Number.isInteger(parsed))) {
-      setText(value === undefined ? "" : String(value));
+      setText(original);
       setError(null);
       return;
     }
     if (parsed < min || parsed > max) {
-      const clamped = Math.max(min, Math.min(max, integer ? Math.round(parsed) : parsed));
-      onCommit(clamped);
-      setText(String(clamped));
+      if (trimmed === original) {
+        setError(`Must be between ${min} and ${max}.`);
+        return;
+      }
+      setText(original);
       setError(null);
       return;
     }
@@ -139,13 +137,11 @@ function ReviewNumberField({
       <input
         id={id}
         name={id}
-        type="number"
+        type="text"
         inputMode={integer ? "numeric" : "decimal"}
-        min={min}
-        max={max}
-        step={step}
         value={text}
         autoComplete="off"
+        spellCheck={false}
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? `${id}-err` : undefined}
         onFocus={() => setFocused(true)}
@@ -159,6 +155,46 @@ function ReviewNumberField({
         </p>
       ) : null}
     </div>
+  );
+}
+
+interface TubeCodeFieldProps {
+  id: string;
+  code: string;
+  onCommit: (nextCode: string) => void;
+}
+
+function TubeCodeField({ id, code, onCommit }: TubeCodeFieldProps) {
+  const [text, setText] = useState(code);
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focused) setText(code);
+  }, [code, focused]);
+
+  const handleBlur = () => {
+    setFocused(false);
+    const next = text.trim();
+    if (next === "") {
+      setText(code);
+      return;
+    }
+    if (next !== code) onCommit(next);
+  };
+
+  return (
+    <input
+      id={id}
+      name={id}
+      className="text-input"
+      value={focused ? text : code}
+      spellCheck={false}
+      autoComplete="off"
+      translate="no"
+      onFocus={() => setFocused(true)}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={handleBlur}
+    />
   );
 }
 
@@ -228,16 +264,11 @@ export function ExtractedPlanEditor({
                       <label htmlFor={`review-tube-${tIdx}-code`} className="field-label">
                         Tube code <EditedTag show={isPathEdited(`${prefix}.code`, editedPaths)} />
                       </label>
-                      <input
+                      <TubeCodeField
                         id={`review-tube-${tIdx}-code`}
-                        name={`review-tube-${tIdx}-code`}
-                        className="text-input"
-                        value={readString(tube, "code")}
-                        spellCheck={false}
-                        autoComplete="off"
-                        translate="no"
-                        onChange={(e) =>
-                          onPatch((next) => setTubeTypeField(next, tIdx, "code", e.target.value))
+                        code={readString(tube, "code")}
+                        onCommit={(nextCode) =>
+                          onPatch((next) => setTubeTypeField(next, tIdx, "code", nextCode))
                         }
                       />
                     </div>
@@ -262,7 +293,6 @@ export function ExtractedPlanEditor({
                       value={readNumber(tube, "volumeMl")}
                       min={0.1}
                       max={500}
-                      step={0.1}
                       integer={false}
                       onCommit={(val) => {
                         if (val === undefined) return;
@@ -818,7 +848,6 @@ export function ExtractedPlanEditor({
                                           value={readNumber(aq, "volumeMl")}
                                           min={0.1}
                                           max={500}
-                                          step={0.1}
                                           integer={false}
                                           optional
                                           onCommit={(val) =>
