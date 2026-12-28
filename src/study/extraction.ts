@@ -286,8 +286,8 @@ export function normalizeExtractionPayload(
 
   return {
     studyDraft,
-    validStudy: parsed.ok ? parsed.study : null,
-    validationErrors: parsed.ok ? [] : parsed.errors,
+    validStudy: parsed.ok === true ? parsed.study : null,
+    validationErrors: parsed.ok === true ? [] : parsed.errors,
     citations,
     uncertainFields,
     warnings,
