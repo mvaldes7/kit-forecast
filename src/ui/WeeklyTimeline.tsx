@@ -1,8 +1,16 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ForecastResult } from "../engine/forecast";
 import type { StudyPlan } from "../study/types";
 import { formatInt, formatShortUtcDate } from "./format";
 import { seriesColorForIndex } from "./palette";
+import {
+  TIMELINE_DESKTOP_MIN_SLOT,
+  TIMELINE_MOBILE_MIN_SLOT,
+  TIMELINE_NARROW_MQ,
+  TIMELINE_PAD_LEFT,
+  TIMELINE_PAD_RIGHT,
+  timelineBarLayout,
+} from "./timelineLayout";
 
 export type TimelineGroupMode = "tube" | "destination";
 
@@ -28,6 +36,15 @@ export function WeeklyTimeline({
   onSelectWeek,
 }: WeeklyTimelineProps) {
   const [viewAsTable, setViewAsTable] = useState(false);
+  const [narrowViewport, setNarrowViewport] = useState(false);
+
+  useEffect(() => {
+    const mq = window.matchMedia(TIMELINE_NARROW_MQ);
+    const update = () => setNarrowViewport(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
 
   const series = useMemo(() => {
     if (groupMode === "tube") {
@@ -89,11 +106,13 @@ export function WeeklyTimeline({
   const chartH = 220;
   const padTop = 18;
   const padBottom = 38;
-  const padLeft = 42;
-  const padRight = 16;
+  const padLeft = TIMELINE_PAD_LEFT;
+  const padRight = TIMELINE_PAD_RIGHT;
   const plotH = chartH - padTop - padBottom;
-  const barSlot = Math.max(18, Math.min(34, Math.floor(760 / Math.max(1, rows.length))));
-  const svgW = Math.max(640, padLeft + padRight + rows.length * barSlot);
+  const { barSlot, barW, svgW } = timelineBarLayout(
+    rows.length,
+    narrowViewport ? TIMELINE_MOBILE_MIN_SLOT : TIMELINE_DESKTOP_MIN_SLOT
+  );
   const yTicks = [0, Math.round(maxWeekTotal / 2), maxWeekTotal];
 
   return (
@@ -174,12 +193,16 @@ export function WeeklyTimeline({
       {!viewAsTable ? (
         <>
           <p className="mobile-scroll-hint">
-            Scroll horizontally to view all weeks, or switch to Table view for larger tap targets.
+            Scroll sideways for the full chart. Each week is a 44 px tap target here; the week
+            slider below is another way to move, or switch to Table view.
           </p>
           <div className="diagram-scroll">
             <svg
               className="timeline-svg"
               viewBox={`0 0 ${svgW} ${chartH}`}
+              width={svgW}
+              height={chartH}
+              style={{ minWidth: svgW }}
               role="img"
               aria-label={`Weekly planned collections chart grouped by ${groupMode === "tube" ? "tube code" : "destination lab"}`}
             >
@@ -203,8 +226,8 @@ export function WeeklyTimeline({
               })}
 
               {rows.map((row, rIdx) => {
-                const x = padLeft + rIdx * barSlot + 3;
-                const barW = Math.max(10, barSlot - 6);
+                const slotX = padLeft + rIdx * barSlot;
+                const x = slotX + Math.max(2, Math.floor((barSlot - barW) / 2));
                 const isCurrent = row.weekIndex === currentWeekIndex;
                 let accH = 0;
 
@@ -223,6 +246,16 @@ export function WeeklyTimeline({
                       }
                     }}
                   >
+                    <rect
+                      className="timeline-hit"
+                      x={slotX}
+                      y={padTop - 4}
+                      width={barSlot}
+                      height={plotH + 12}
+                      rx="4"
+                      fill={isCurrent ? "#0072B2" : "transparent"}
+                      fillOpacity={isCurrent ? 0.1 : 0}
+                    />
                     {isCurrent ? (
                       <rect
                         x={x - 2}
@@ -230,8 +263,7 @@ export function WeeklyTimeline({
                         width={barW + 4}
                         height={plotH + 8}
                         rx="4"
-                        fill="#0072B2"
-                        fillOpacity="0.1"
+                        fill="none"
                         stroke="#0072B2"
                         strokeWidth="1.5"
                       />
