@@ -639,12 +639,26 @@ body {
 .timeline-svg {
   display: block;
   width: 100%;
-  min-width: 600px;
   height: auto;
 }
 
 .timeline-bar-group {
   cursor: pointer;
+  touch-action: manipulation;
+}
+
+.timeline-bar-group:hover .timeline-hit {
+  fill: var(--accent);
+  fill-opacity: 0.08;
+}
+
+.timeline-bar-group:focus {
+  outline: none;
+}
+
+.timeline-bar-group:focus-visible .timeline-hit {
+  stroke: var(--accent);
+  stroke-width: 2;
 }
 
 .axis-label {
