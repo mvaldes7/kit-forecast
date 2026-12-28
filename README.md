@@ -33,8 +33,9 @@ Kit Forecast serves both the Vite frontend and a Node.js Vercel Function (`/api/
 
 ### Privacy & data handling
 
-- **Zero storage or logging:** Kit Forecast does not store or log uploaded lab manual bytes, filenames, or extracted study content.
+- **Zero storage or logging of uploads:** Kit Forecast does not store or log uploaded lab manual bytes, filenames, or extracted study content.
 - **Google Gemini free tier:** Uploaded PDFs, or text extracted in memory from Word `.docx` and plain-text lab manuals, are sent to Google Gemini (`gemini-3.5-flash-lite`) using the server-side `GEMINI_API_KEY` (never prefixed with `VITE_`). On Gemini's free tier, Google may use submitted content to improve its products and human reviewers may read it ([Gemini API Terms](https://ai.google.dev/gemini-api/terms)). Upload only synthetic or non-confidential documents.
+- **Daily usage counters:** Each extraction request records a daily usage counter in Neon Postgres. The counter stores a daily-rotated salted SHA-256 hash of the client IP, not the IP itself. Rows older than 48 hours are deleted on the next extraction request, so old rows remain while the app is idle. The Stage 1 setup screen discloses this in the privacy notice.
 
 ### Fail-closed security & honest limitations
 
