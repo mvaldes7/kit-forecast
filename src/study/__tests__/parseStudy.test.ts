@@ -85,6 +85,51 @@ describe("parseStudy", () => {
     }
   });
 
+  it("accepts omitted tube-code overrides and keeps bundled assumptions unchanged", () => {
+    const result = parseStudy(fictionalStudy);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.study.defaultAssumptions.tubeLossOverrides).toBeUndefined();
+      expect(result.study.defaultAssumptions.missedCollection).toBe(0.025);
+    }
+  });
+
+  it("parses optional per-tube missed, storage, and destruction overrides", () => {
+    const copy = structuredClone(fictionalStudy) as {
+      defaultAssumptions: Record<string, unknown>;
+    };
+    copy.defaultAssumptions.tubeLossOverrides = {
+      "PAX-2.5ML": { missedCollection: 0.04, destruction: 0.02 },
+      "EDTA-4ML": { improperStorage: 0.03 },
+    };
+    const result = parseStudy(copy);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.study.defaultAssumptions.tubeLossOverrides).toEqual({
+        "PAX-2.5ML": { missedCollection: 0.04, destruction: 0.02 },
+        "EDTA-4ML": { improperStorage: 0.03 },
+      });
+    }
+  });
+
+  it("rejects unknown tube codes, transit overrides, and out-of-range tube rates", () => {
+    const copy = structuredClone(fictionalStudy) as {
+      defaultAssumptions: Record<string, unknown>;
+    };
+    copy.defaultAssumptions.tubeLossOverrides = {
+      "MISSING-TUBE": { missedCollection: 0.03 },
+      "EDTA-4ML": { transitLoss: 0.2, destruction: 1.4 },
+    };
+    const result = parseStudy(copy);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      const paths = result.errors.map((e) => e.path);
+      expect(paths).toContain("defaultAssumptions.tubeLossOverrides.MISSING-TUBE");
+      expect(paths).toContain("defaultAssumptions.tubeLossOverrides.EDTA-4ML.transitLoss");
+      expect(paths).toContain("defaultAssumptions.tubeLossOverrides.EDTA-4ML.destruction");
+    }
+  });
+
   it("rejects oversized JSON uploads over the 512 KB cap", () => {
     const huge = " ".repeat(MAX_STUDY_UPLOAD_BYTES + 10);
     const result = parseStudyJsonText(huge);

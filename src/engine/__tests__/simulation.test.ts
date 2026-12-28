@@ -241,4 +241,115 @@ describe("runMonteCarloSimulation", () => {
     expect(sim.usableDestinationItems.p50).toBe(forecast.totalDestinationItems);
     expect(sim.failureBreakdown.stabilityExpiry.p50).toBe(0);
   });
+
+  it("keeps bundled-seed results identical when tube-code overrides are omitted or empty", () => {
+    const study = getBundledStudy();
+    const forecast = buildForecast(study, study.defaultEnrollment);
+    expect(forecast.ok).toBe(true);
+    if (!forecast.ok) return;
+
+    const baseline = runMonteCarloSimulation(study, forecast, study.defaultAssumptions);
+    const emptyOverrides = runMonteCarloSimulation(study, forecast, {
+      ...study.defaultAssumptions,
+      tubeLossOverrides: {},
+    });
+
+    expect(emptyOverrides.usableDestinationItems).toEqual(baseline.usableDestinationItems);
+    expect(emptyOverrides.byDestination).toEqual(baseline.byDestination);
+    expect(emptyOverrides.byTubeCode).toEqual(baseline.byTubeCode);
+    expect(emptyOverrides.failureBreakdown).toEqual(baseline.failureBreakdown);
+  });
+
+  it("applies a missed-collection override to one tube code, including split aliquots", () => {
+    const study = getBundledStudy();
+    const forecast = buildForecast(study, {
+      ...study.defaultEnrollment,
+      subjectCount: 16,
+      siteCount: 2,
+      screeningFailureRate: 0,
+      dropoutRate: 0,
+    });
+    expect(forecast.ok).toBe(true);
+    if (!forecast.ok) return;
+
+    const splitTube = forecast.primaryTubes.find((t) => t.routingMode === "split");
+    expect(splitTube).toBeDefined();
+    if (!splitTube) return;
+    const targetCode = splitTube.tubeCode;
+    const otherCodes = study.tubeTypes.map((t) => t.code).filter((code) => code !== targetCode);
+
+    const zeroExceptTarget: LossAssumptions = {
+      seed: 21,
+      iterations: 30,
+      missedCollection: 0,
+      improperStorage: 0,
+      transitLoss: 0,
+      destruction: 0,
+      stabilityExpiry: 0,
+      siteHoldHours: 0,
+      inboundTransitHours: 0,
+      processingHours: 0,
+      outboundTransitHours: 0,
+      tubeLossOverrides: {
+        [targetCode]: { missedCollection: 1 },
+      },
+    };
+
+    const sim = runMonteCarloSimulation(study, forecast, zeroExceptTarget);
+    const targetRow = sim.byTubeCode.find((row) => row.tubeCode === targetCode);
+    expect(targetRow).toBeDefined();
+    expect(targetRow?.usable.p50).toBe(0);
+    expect(targetRow?.plannedItems).toBeGreaterThan(0);
+
+    for (const code of otherCodes) {
+      const row = sim.byTubeCode.find((r) => r.tubeCode === code);
+      if (!row || row.plannedItems === 0) continue;
+      expect(row.usable.p50).toBe(row.plannedItems);
+    }
+
+    const tracedTarget = sim.representativeTrace.tubes.filter((t) => t.tubeCode === targetCode);
+    expect(tracedTarget.length).toBeGreaterThan(0);
+    for (const tube of tracedTarget) {
+      expect(tube.status).toBe("lost_pre_split");
+      expect(tube.preSplitLossStage).toBe("missed_collection");
+      for (const child of tube.childItems) {
+        expect(child.status).toBe("lost_pre_split_cascade");
+      }
+    }
+  });
+
+  it("keeps transit loss shipment-level when tube-code overrides are present", () => {
+    const study = getBundledStudy();
+    const forecast = buildForecast(study, {
+      ...study.defaultEnrollment,
+      subjectCount: 12,
+      siteCount: 2,
+    });
+    expect(forecast.ok).toBe(true);
+    if (!forecast.ok) return;
+
+    const sim = runMonteCarloSimulation(study, forecast, {
+      ...study.defaultAssumptions,
+      iterations: 40,
+      missedCollection: 0,
+      improperStorage: 0,
+      destruction: 0,
+      transitLoss: 1,
+      siteHoldHours: 0,
+      inboundTransitHours: 0,
+      processingHours: 0,
+      outboundTransitHours: 0,
+      tubeLossOverrides: {
+        "PAX-2.5ML": { missedCollection: 0.5, destruction: 0.5 },
+      },
+    });
+
+    expect(sim.usableDestinationItems.p50).toBe(0);
+    for (const shp of sim.representativeTrace.shipments) {
+      if (shp.dispatchedItems > 0) {
+        expect(shp.lostInTransit).toBe(true);
+        expect(shp.deliveredItems).toBe(0);
+      }
+    }
+  });
 });

@@ -5,6 +5,7 @@ import {
   DEFAULT_SITE_HOLD_HOURS,
   MAX_DWELL_HOURS,
   MAX_STUDY_UPLOAD_BYTES,
+  TUBE_LOSS_OVERRIDE_STAGES,
   type AliquotSpec,
   type DestinationSpec,
   type EnrollmentParams,
@@ -12,6 +13,7 @@ import {
   type ParseStudyResult,
   type StorageCondition,
   type StudyValidationError,
+  type TubeLossOverride,
   type TubeRouting,
   type TubeTypeSpec,
   type VisitCollectionSpec,
@@ -101,10 +103,66 @@ const ASSUMPTION_KEYS = new Set([
   "inboundTransitHours",
   "processingHours",
   "outboundTransitHours",
+  "tubeLossOverrides",
 ]);
+const TUBE_LOSS_OVERRIDE_KEYS = new Set<string>(TUBE_LOSS_OVERRIDE_STAGES);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseTubeLossOverrides(
+  value: unknown,
+  tubeCodes: Set<string>,
+  errors: StudyValidationError[]
+): Record<string, TubeLossOverride> | undefined {
+  const path = "defaultAssumptions.tubeLossOverrides";
+  if (!isRecord(value)) {
+    errors.push({
+      path,
+      message: "Must be an object keyed by tube code when provided.",
+    });
+    return undefined;
+  }
+
+  const keys = Object.keys(value);
+  if (keys.length > 30) {
+    errors.push({
+      path,
+      message: "At most 30 tube-code override entries are supported.",
+    });
+  }
+
+  const parsed: Record<string, TubeLossOverride> = {};
+  for (const tubeCode of keys) {
+    const entryPath = `${path}.${tubeCode}`;
+    checkSafeIdentifier(tubeCode, entryPath, errors);
+    if (!tubeCodes.has(tubeCode)) {
+      errors.push({
+        path: entryPath,
+        message: `Unknown tubeCode "${tubeCode}" (not defined in tubeTypes).`,
+      });
+    }
+    const entry = value[tubeCode];
+    if (!isRecord(entry)) {
+      errors.push({
+        path: entryPath,
+        message: "Tube-code override must be an object.",
+      });
+      continue;
+    }
+    checkUnknownKeys(entry, TUBE_LOSS_OVERRIDE_KEYS, entryPath, errors);
+    const override: TubeLossOverride = {};
+    for (const stage of TUBE_LOSS_OVERRIDE_STAGES) {
+      if (!(stage in entry)) continue;
+      override[stage] = readProbability(entry, stage, `${entryPath}.${stage}`, errors);
+    }
+    if (Object.keys(override).length > 0) {
+      parsed[tubeCode] = override;
+    }
+  }
+
+  return Object.keys(parsed).length > 0 ? parsed : undefined;
 }
 
 function checkUnknownKeys(
@@ -721,6 +779,17 @@ export function parseStudy(input: unknown): ParseStudyResult {
         DEFAULT_OUTBOUND_TRANSIT_HOURS
       ),
     };
+
+    if ("tubeLossOverrides" in a) {
+      const parsedOverrides = parseTubeLossOverrides(
+        a.tubeLossOverrides,
+        tubeCodes,
+        errors
+      );
+      if (parsedOverrides) {
+        defaultAssumptions.tubeLossOverrides = parsedOverrides;
+      }
+    }
   }
 
   if (errors.length > 0) {

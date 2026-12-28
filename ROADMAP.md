@@ -111,7 +111,7 @@ Items marked **Proposed** are ideas that Mike has not decided on yet.
 | M7-3 | Proposed: optional recollection when a lost sample can be redrawn under the protocol | Feature | Planned (proposed) |
 | M7-4 | Proposed: calibrate loss rates from a team's historical data instead of default assumptions | Feature | Planned (proposed) |
 | M7-5 | Expand view on the time lapse so users can make the play/pause/scrub timeline the primary element on the screen. Playback and sample journey flow fill the viewport; the KPI strip, weekly timeline, inspector, destination table, and parameters hide until the user exits (button or Escape). | Feature | Done |
-| M7-6 | Proposed: tube-code-specific loss rates, because some sample tube codes may be more vulnerable (for example Tube #1 assumed 3%, Tube #2 as high as 9%). Distinct from M7-4 (historical calibration of defaults). Needs analysis/research before deciding whether and how to model this; keep Proposed until Mike decides | Feature | Proposed |
+| M7-6 | Optional tube-code-specific loss rates. Global missed-collection, improper-storage, transit, and destruction rates stay the defaults. Study JSON may override missed collection, improper storage, and destruction per `tubeCode`; omitted overrides keep prior behavior. Transit loss stays global and shipment-level. Stability expiry stays dwell-based. The loss drawer has a compact override table that falls back to the global sliders. Results show median usable yield by tube code with a table alternative. Rates remain fictional assumptions; AURORA-301 is unchanged and OQ-3 stays open. Distinct from M7-4 historical calibration. | Feature | Done |
 
 ## Open questions for Mike (from `docs/scope.md` section 9)
 

@@ -7,6 +7,7 @@ import {
   typicalInboundDwellHours,
   typicalOutboundDwellHours,
 } from "./stability";
+import { resolveTubeLossRate } from "./tubeLoss";
 
 export type LossStage =
   | "missed_collection"
@@ -43,6 +44,13 @@ export interface DestinationOutcomeSummary {
   usable: PercentileSummary;
   preSplitCascadeLost: PercentileSummary;
   postSplitLost: PercentileSummary;
+  yieldPctP50: number;
+}
+
+export interface TubeCodeOutcomeSummary {
+  tubeCode: string;
+  plannedItems: number;
+  usable: PercentileSummary;
   yieldPctP50: number;
 }
 
@@ -144,6 +152,7 @@ export interface SimulationResult {
   postSplitLostItems: PercentileSummary;
   overallYieldPctP50: number;
   byDestination: DestinationOutcomeSummary[];
+  byTubeCode: TubeCodeOutcomeSummary[];
   failureBreakdown: FailureBreakdownSummary;
   representativeTrace: RepresentativeTrace;
 }
@@ -177,6 +186,7 @@ interface IterationEval {
   destUsable: Record<string, number>;
   destPreSplitLost: Record<string, number>;
   destPostSplitLost: Record<string, number>;
+  tubeUsable: Record<string, number>;
   failMissed: number;
   failStorage: number;
   failTransit: number;
@@ -211,6 +221,11 @@ function runSingleIteration(
     destUsable[d.id] = 0;
     destPreSplitLost[d.id] = 0;
     destPostSplitLost[d.id] = 0;
+  }
+
+  const tubeUsable: Record<string, number> = {};
+  for (const tt of study.tubeTypes) {
+    tubeUsable[tt.code] = 0;
   }
 
   let tubesCollected = 0;
@@ -264,7 +279,10 @@ function runSingleIteration(
     const wt = captureTrace ? weeklyTrace[tube.weekIndex] : null;
 
     // Stage 1: Missed collection
-    if (hashDraw(seed, iteration, tube.id, "missed_collection") < assumptions.missedCollection) {
+    if (
+      hashDraw(seed, iteration, tube.id, "missed_collection") <
+      resolveTubeLossRate(assumptions, tube.tubeCode, "missedCollection")
+    ) {
       failMissed += tube.childItems.length;
       preSplitCascadeLostTotal += tube.childItems.length;
       if (wt) {
@@ -326,7 +344,10 @@ function runSingleIteration(
 
     // Stage 2: Site improper storage (pre-split)
     let preSplitStage: LossStage | null = null;
-    if (hashDraw(seed, iteration, tube.id, "improper_storage_pre") < assumptions.improperStorage) {
+    if (
+      hashDraw(seed, iteration, tube.id, "improper_storage_pre") <
+      resolveTubeLossRate(assumptions, tube.tubeCode, "improperStorage")
+    ) {
       preSplitStage = "improper_storage_pre_split";
       failStorage += tube.childItems.length;
     } else {
@@ -347,7 +368,10 @@ function runSingleIteration(
         );
 
         // Stage 4: Destruction / damage (pre-split)
-        if (hashDraw(seed, iteration, tube.id, "destroyed_pre") < assumptions.destruction) {
+        if (
+          hashDraw(seed, iteration, tube.id, "destroyed_pre") <
+          resolveTubeLossRate(assumptions, tube.tubeCode, "destruction")
+        ) {
           preSplitStage = "destroyed_pre_split";
           failDestruction += tube.childItems.length;
         } else if (isStabilityExpired(inboundDwellHours, tube.stabilityHours)) {
@@ -413,6 +437,7 @@ function runSingleIteration(
       const child = tube.childItems[0];
       usableTotal++;
       destUsable[child.destinationId]++;
+      tubeUsable[tube.tubeCode] = (tubeUsable[tube.tubeCode] ?? 0) + 1;
       if (wt) {
         wt.usableItems++;
         wt.usableByDestination[child.destinationId]++;
@@ -468,7 +493,7 @@ function runSingleIteration(
       // Post-split Stage 1: Improper storage of aliquot
       if (
         hashDraw(seed, iteration, child.id, "improper_storage_post") <
-        assumptions.improperStorage
+        resolveTubeLossRate(assumptions, tube.tubeCode, "improperStorage")
       ) {
         postStage = "improper_storage_post_split";
         failStorage++;
@@ -483,7 +508,10 @@ function runSingleIteration(
           deliveredByShipmentKey.set(outKey, (deliveredByShipmentKey.get(outKey) ?? 0) + 1);
 
           // Post-split Stage 3: Destruction / damage
-          if (hashDraw(seed, iteration, child.id, "destroyed_post") < assumptions.destruction) {
+          if (
+            hashDraw(seed, iteration, child.id, "destroyed_post") <
+            resolveTubeLossRate(assumptions, tube.tubeCode, "destruction")
+          ) {
             postStage = "destroyed_post_split";
             failDestruction++;
           } else {
@@ -529,6 +557,7 @@ function runSingleIteration(
       } else {
         usableTotal++;
         destUsable[child.destinationId]++;
+        tubeUsable[tube.tubeCode] = (tubeUsable[tube.tubeCode] ?? 0) + 1;
         if (wt) {
           wt.usableItems++;
           wt.usableByDestination[child.destinationId]++;
@@ -628,6 +657,7 @@ function runSingleIteration(
       destUsable,
       destPreSplitLost,
       destPostSplitLost,
+      tubeUsable,
       failMissed,
       failStorage,
       failTransit,
@@ -673,6 +703,19 @@ export function runMonteCarloSimulation(
     destPostSplitDist[d.id] = new Array(iterations);
   }
 
+  const plannedItemsByTubeCode: Record<string, number> = {};
+  for (const tt of study.tubeTypes) {
+    plannedItemsByTubeCode[tt.code] = 0;
+  }
+  for (const item of forecast.destinationItems) {
+    plannedItemsByTubeCode[item.tubeCode] = (plannedItemsByTubeCode[item.tubeCode] ?? 0) + 1;
+  }
+
+  const tubeUsableDist: Record<string, number[]> = {};
+  for (const tt of study.tubeTypes) {
+    tubeUsableDist[tt.code] = new Array(iterations);
+  }
+
   for (let i = 0; i < iterations; i++) {
     const { evalStats } = runSingleIteration(study, forecast, assumptions, i, false);
     tubesCollectedDist[i] = evalStats.tubesCollected;
@@ -691,6 +734,9 @@ export function runMonteCarloSimulation(
       destUsableDist[d.id][i] = evalStats.destUsable[d.id];
       destPreSplitDist[d.id][i] = evalStats.destPreSplitLost[d.id];
       destPostSplitDist[d.id][i] = evalStats.destPostSplitLost[d.id];
+    }
+    for (const tt of study.tubeTypes) {
+      tubeUsableDist[tt.code][i] = evalStats.tubeUsable[tt.code] ?? 0;
     }
   }
 
@@ -727,6 +773,17 @@ export function runMonteCarloSimulation(
       ? (usableDestinationItems.p50 / forecast.totalDestinationItems) * 100
       : 0;
 
+  const byTubeCode: TubeCodeOutcomeSummary[] = study.tubeTypes.map((tt) => {
+    const planned = plannedItemsByTubeCode[tt.code] ?? 0;
+    const usable = summarizeDistribution(tubeUsableDist[tt.code]);
+    return {
+      tubeCode: tt.code,
+      plannedItems: planned,
+      usable,
+      yieldPctP50: planned > 0 ? (usable.p50 / planned) * 100 : 0,
+    };
+  });
+
   return {
     iterations,
     seed: assumptions.seed,
@@ -739,6 +796,7 @@ export function runMonteCarloSimulation(
     postSplitLostItems: summarizeDistribution(postSplitLostDist),
     overallYieldPctP50,
     byDestination,
+    byTubeCode,
     failureBreakdown: {
       missedCollection: summarizeDistribution(failMissedDist),
       improperStorage: summarizeDistribution(failStorageDist),
