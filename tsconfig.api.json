@@ -19,7 +19,9 @@
     "server/rateLimit.ts",
     "server/usageStore.ts",
     "src/study/extraction.ts",
+    "src/study/documentFormats.ts",
     "src/study/parseStudy.ts",
-    "src/study/types.ts"
+    "src/study/types.ts",
+    "server/docxText.ts"
   ]
 }

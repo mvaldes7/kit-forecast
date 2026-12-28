@@ -21,7 +21,7 @@ export function formatExtractionHttpError(status: number, serverError?: string):
   if (status === 422) {
     return (
       trimmed ||
-      "The extracted study plan was truncated because it exceeded the output size limit. Try a shorter PDF excerpt, or use the fictional demo or upload a study JSON file."
+      "The extracted study plan was truncated because it exceeded the output size limit. Try a shorter lab manual excerpt, or use the fictional demo or upload a study JSON file."
     );
   }
 
@@ -35,7 +35,7 @@ export function formatExtractionHttpError(status: number, serverError?: string):
   if (status === 503) {
     return (
       trimmed ||
-      "PDF extraction is temporarily unavailable. Try again later, or use the fictional demo or upload a study JSON file."
+      "Document extraction is temporarily unavailable. Try again later, or use the fictional demo or upload a study JSON file."
     );
   }
 

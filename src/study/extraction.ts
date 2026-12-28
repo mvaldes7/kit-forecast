@@ -1,8 +1,15 @@
+import {
+  MAX_DOCUMENT_UPLOAD_BYTES,
+  isPdfMagicBytes,
+  type StudyDocumentKind,
+} from "./documentFormats.js";
 import { parseStudy } from "./parseStudy.js";
 import type { StudyPlan, StudyValidationError } from "./types.js";
 
 // 4 MB cap verified at ~4 ms base64 CPU in workerd (well under Workers Free 10 ms CPU & 128 MB RAM limits)
-export const MAX_PDF_UPLOAD_BYTES = 4 * 1024 * 1024;
+export const MAX_PDF_UPLOAD_BYTES = MAX_DOCUMENT_UPLOAD_BYTES;
+export { isPdfMagicBytes, MAX_DOCUMENT_UPLOAD_BYTES };
+export type { StudyDocumentKind };
 
 export type CitationPageStatus =
   | "valid"
@@ -35,18 +42,6 @@ export interface StudyExtractionResult {
   sourceLabel: string;
   sourcePageCount: number | null;
   isMockedDemo?: boolean;
-}
-
-export function isPdfMagicBytes(bytes: Uint8Array): boolean {
-  // "%PDF-" in ASCII: 0x25 0x50 0x44 0x46 0x2D
-  return (
-    bytes.length >= 5 &&
-    bytes[0] === 0x25 &&
-    bytes[1] === 0x50 &&
-    bytes[2] === 0x44 &&
-    bytes[3] === 0x46 &&
-    bytes[4] === 0x2d
-  );
 }
 
 /**
@@ -84,7 +79,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function sanitizeCitations(
   raw: unknown,
-  sourcePageCount: number | null
+  sourcePageCount: number | null,
+  sourceKind: StudyDocumentKind = "pdf"
 ): {
   citations: ExtractionCitation[];
   invalidCount: number;
@@ -116,13 +112,16 @@ function sanitizeCitations(
       rawPageVal >= 1
     ) {
       page = rawPageVal;
-      if (sourcePageCount === null) {
+      if (sourceKind !== "pdf" || sourcePageCount === null) {
         pageStatus = "unverified_page_count";
         unverifiedPageCount++;
       } else if (page > sourcePageCount) {
         pageStatus = "out_of_range";
         outOfRangeCount++;
       }
+    } else if (sourceKind !== "pdf") {
+      page = null;
+      pageStatus = "valid";
     } else {
       page = null;
       pageStatus = "missing_or_invalid";
@@ -190,7 +189,8 @@ export function normalizeExtractionPayload(
   rawPayload: unknown,
   sourceLabel: string,
   isMockedDemo = false,
-  explicitPageCount: number | null = null
+  explicitPageCount: number | null = null,
+  sourceKind: StudyDocumentKind = "pdf"
 ): StudyExtractionResult {
   if (!isRecord(rawPayload)) {
     return {
@@ -227,24 +227,27 @@ export function normalizeExtractionPayload(
 
   const { citations, invalidCount, outOfRangeCount, unverifiedPageCount } = sanitizeCitations(
     rawPayload.citations,
-    sourcePageCount
+    sourcePageCount,
+    sourceKind
   );
   const uncertainFields = sanitizeUncertainFields(rawPayload.uncertainFields);
+
+  const sourceNoun = sourceKind === "pdf" ? "PDF" : "source document";
 
   if (citations.length === 0) {
     pushUniqueWarning(
       warnings,
-      "No source page citations were provided with this extraction. Verify extracted values against the original PDF before approving."
+      `No source citations were provided with this extraction. Verify extracted values against the original ${sourceNoun} before approving.`
     );
     pushUniqueFlag(uncertainFields, {
       path: "citations",
       severity: "missing",
-      reason: "The extraction did not include any source page citations.",
+      reason: "The extraction did not include any source citations.",
       suggestedAction: "Manually verify visits, tube codes, and routing against the source lab manual.",
     });
   }
 
-  if (invalidCount > 0) {
+  if (sourceKind === "pdf" && invalidCount > 0) {
     pushUniqueWarning(
       warnings,
       `${invalidCount} citation${invalidCount === 1 ? "" : "s"} had a missing or invalid page number and could not be verified.`
@@ -257,7 +260,7 @@ export function normalizeExtractionPayload(
     });
   }
 
-  if (outOfRangeCount > 0 && sourcePageCount !== null) {
+  if (sourceKind === "pdf" && outOfRangeCount > 0 && sourcePageCount !== null) {
     pushUniqueWarning(
       warnings,
       `${outOfRangeCount} citation${outOfRangeCount === 1 ? "" : "s"} referenced a page beyond the detected ${sourcePageCount}-page PDF.`
@@ -270,7 +273,7 @@ export function normalizeExtractionPayload(
     });
   }
 
-  if (unverifiedPageCount > 0 && sourcePageCount === null) {
+  if (sourceKind === "pdf" && unverifiedPageCount > 0 && sourcePageCount === null) {
     pushUniqueWarning(
       warnings,
       "PDF page count could not be determined (for example, compressed object streams). Cited page numbers were not checked against the PDF length."
@@ -282,6 +285,13 @@ export function normalizeExtractionPayload(
         "PDF page count could not be verified, so cited page numbers could not be checked for out-of-range pages.",
       suggestedAction: "Confirm the cited page numbers exist in your source PDF before approving.",
     });
+  }
+
+  if (sourceKind !== "pdf") {
+    pushUniqueWarning(
+      warnings,
+      "Page numbers are not verified for Word or plain-text lab manuals. Check the cited excerpts against the source document before approving."
+    );
   }
 
   return {

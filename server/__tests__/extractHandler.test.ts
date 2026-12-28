@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import extractStudyFunction from "../../api/extract-study";
+import { DOCX_MIME } from "../../src/study/documentFormats";
 import { MAX_PDF_UPLOAD_BYTES, normalizeExtractionPayload } from "../../src/study/extraction";
+import { FICTIONAL_DOCX_BYTES } from "./docxFixture";
 import { buildMockLabManualExtraction } from "../../src/study/fictionalExtractionDemo";
 import fictionalStudy from "../../src/study/fictionalStudy.json";
 import { getTrustedClientIp, handleExtractRequest, MAX_REQUEST_BUDGET_MS, type ServerEnv } from "../extractHandler";
@@ -389,7 +391,86 @@ describe("Vercel Node.js Function /api/extract-study (fail-closed protection & o
     expect(pass2.uncertainFields).toHaveLength(1);
   });
 
-  it("rejects non-PDF files, oversized PDFs (>4 MB), and non-POST methods; supports OPTIONS preflight", async () => {
+  it("extracts a study plan from DOCX and plain-text lab manuals without sending Office bytes to Gemini", async () => {
+    const seenBodies: string[] = [];
+    const mockFetch: typeof fetch = async (_url, init) => {
+      seenBodies.push(String(init?.body ?? ""));
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      study: fictionalStudy,
+                      citations: [{ path: "visits[0]", excerpt: "Screening visit collects EDTA-4ML." }],
+                      uncertainFields: [],
+                      warnings: [],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    };
+
+    const docxRes = await handleExtractRequest(
+      makePdfRequest(FICTIONAL_DOCX_BYTES, {
+        filename: "fictional-manual.docx",
+        mimeType: DOCX_MIME,
+      }),
+      VERCEL_PROTECTED_ENV,
+      {
+        fetchImpl: mockFetch,
+        rateLimiter: new InMemoryRateLimiter({ maxRequests: 10, windowMs: 60_000 }),
+        usageStore: new InMemoryUsageStore(),
+      }
+    );
+    expect(docxRes.status).toBe(200);
+    const docxBody = (await docxRes.json()) as { sourceLabel: string; validStudy: { studyCode: string } | null };
+    expect(docxBody.sourceLabel).toBe("Uploaded lab manual Word document");
+    expect(docxBody.validStudy?.studyCode).toBe("AURORA-301");
+    expect(seenBodies[0]).toContain("FICTIONAL LAB MANUAL AURORA-301");
+    expect(seenBodies[0]).not.toContain("application/pdf");
+
+    const txtBytes = new TextEncoder().encode("FICTIONAL LAB MANUAL AURORA-301\nScreening visit.");
+    const txtRes = await handleExtractRequest(
+      makePdfRequest(txtBytes, { filename: "fictional-manual.txt", mimeType: "text/plain" }),
+      VERCEL_PROTECTED_ENV,
+      {
+        fetchImpl: mockFetch,
+        rateLimiter: new InMemoryRateLimiter({ maxRequests: 10, windowMs: 60_000 }),
+        usageStore: new InMemoryUsageStore(),
+      }
+    );
+    expect(txtRes.status).toBe(200);
+    expect(seenBodies[1]).toContain("FICTIONAL LAB MANUAL AURORA-301");
+    expect(docxBody).toMatchObject({
+      warnings: expect.arrayContaining([
+        "Page numbers are not verified for Word or plain-text lab manuals. Check the cited excerpts against the source document before approving.",
+      ]),
+    });
+  });
+
+  it("rejects legacy .doc lab manuals before calling Gemini", async () => {
+    const response = await handleExtractRequest(
+      makePdfRequest(new TextEncoder().encode("legacy doc bytes"), {
+        filename: "manual.doc",
+        mimeType: "application/octet-stream",
+      }),
+      VERCEL_PROTECTED_ENV,
+      { rateLimiter: new InMemoryRateLimiter({ maxRequests: 10, windowMs: 60_000 }) }
+    );
+    expect(response.status).toBe(415);
+    const body = (await response.json()) as { error: string };
+    expect(body.error).toContain(".docx or PDF");
+  });
+
+  it("rejects unsupported files, oversized uploads (>4 MB), and non-POST methods; supports OPTIONS preflight", async () => {
     const fakePdf = new TextEncoder().encode("<html>not a pdf</html>");
     expect(
       (

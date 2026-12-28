@@ -1,9 +1,14 @@
 import {
+  detectStudyDocumentKind,
+  DOCX_MIME,
+  MAX_DOCUMENT_UPLOAD_BYTES,
+} from "../src/study/documentFormats.js";
+import {
   estimatePdfPageCount,
-  isPdfMagicBytes,
   MAX_PDF_UPLOAD_BYTES,
   normalizeExtractionPayload,
 } from "../src/study/extraction.js";
+import { decodePlainTextDocument, extractDocxPlainText } from "./docxText.js";
 import {
   callGeminiPdfExtraction,
   GeminiBillingError,
@@ -28,7 +33,7 @@ export interface ServerEnv {
   GEMINI_MODEL?: string;
   /** Optional output token limit override (clamped to 1024..16384; default 8192) */
   GEMINI_MAX_OUTPUT_TOKENS?: string;
-  /** Server-side kill switch: set to "true" or "1" to disable PDF extraction (on Vercel, changing env vars requires a redeploy) */
+  /** Server-side kill switch: set to "true" or "1" to disable Document extraction (on Vercel, changing env vars requires a redeploy) */
   EXTRACTION_DISABLED?: string;
   /** Comma-separated exact allowed browser origins (no wildcards) */
   ALLOWED_ORIGINS?: string;
@@ -75,8 +80,14 @@ export interface HandlerDeps {
 const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 /** Whole-request time budget (50 s) leaving a 10 s safety margin inside Vercel's 60 s function limit. */
 export const MAX_REQUEST_BUDGET_MS = 50_000;
-// 4 MB PDF cap + 64 KB multipart overhead fits safely inside Vercel's 4.5 MB request body limit
-const MAX_MULTIPART_BODY_BYTES = MAX_PDF_UPLOAD_BYTES + 65_536;
+// 4 MB document cap + 64 KB multipart overhead fits safely inside Vercel's 4.5 MB request body limit
+const MAX_MULTIPART_BODY_BYTES = MAX_DOCUMENT_UPLOAD_BYTES + 65_536;
+const ALLOWED_UPLOAD_MIME_TYPES = new Set([
+  "application/pdf",
+  "application/octet-stream",
+  DOCX_MIME,
+  "text/plain",
+]);
 
 const DEFAULT_RATE_LIMITER = new InMemoryRateLimiter({
   maxRequests: 5,
@@ -270,7 +281,7 @@ function checkProtection(
 
 /**
  * Pure request handler for POST /api/extract-study with injectable deps for deterministic tests.
- * Privacy: Kit Forecast never stores or logs uploaded PDF bytes, filenames, raw IPs, or extracted content.
+ * Privacy: Kit Forecast never stores or logs uploaded lab manual bytes, filenames, raw IPs, or extracted content.
  */
 export async function handleExtractRequest(
   request: Request,
@@ -308,7 +319,7 @@ export async function handleExtractRequest(
       503,
       {
         error:
-          "PDF extraction is currently disabled. Use the fictional demo or upload a study JSON file instead.",
+          "Document extraction is currently disabled. Use the fictional demo or upload a study JSON file instead.",
       },
       corsHeaders
     );
@@ -346,7 +357,7 @@ export async function handleExtractRequest(
         413,
         {
           error:
-            "Uploaded file exceeds the 4 MB PDF size limit. Try a smaller PDF, or use the fictional demo or upload a study JSON file.",
+            "Uploaded file exceeds the 4 MB document size limit. Try a smaller PDF, Word, or text file, or use the fictional demo or upload a study JSON file.",
         },
         corsHeaders
       );
@@ -357,7 +368,7 @@ export async function handleExtractRequest(
   if (!contentType.toLowerCase().includes("multipart/form-data")) {
     return jsonResponse(
       415,
-      { error: "Request must be multipart/form-data with a PDF file field." },
+      { error: "Request must be multipart/form-data with a lab manual file field." },
       corsHeaders
     );
   }
@@ -369,7 +380,7 @@ export async function handleExtractRequest(
       413,
       {
         error:
-          "Uploaded file exceeds the 4 MB PDF size limit. Try a smaller PDF, or use the fictional demo or upload a study JSON file.",
+          "Uploaded file exceeds the 4 MB document size limit. Try a smaller PDF, Word, or text file, or use the fictional demo or upload a study JSON file.",
       },
       corsHeaders
     );
@@ -393,7 +404,7 @@ export async function handleExtractRequest(
   }
 
   if (fileEntry.size <= 0) {
-    return jsonResponse(400, { error: "Uploaded PDF file is empty." }, corsHeaders);
+    return jsonResponse(400, { error: "Uploaded lab manual file is empty." }, corsHeaders);
   }
 
   if (fileEntry.size > MAX_PDF_UPLOAD_BYTES) {
@@ -401,15 +412,19 @@ export async function handleExtractRequest(
       413,
       {
         error:
-          "Uploaded file exceeds the 4 MB PDF size limit. Try a smaller PDF, or use the fictional demo or upload a study JSON file.",
+          "Uploaded file exceeds the 4 MB document size limit. Try a smaller PDF, Word, or text file, or use the fictional demo or upload a study JSON file.",
       },
       corsHeaders
     );
   }
 
   const declaredType = (fileEntry.type || "").toLowerCase();
-  if (declaredType && declaredType !== "application/pdf" && declaredType !== "application/octet-stream") {
-    return jsonResponse(415, { error: "Only PDF lab manuals (application/pdf) are accepted." }, corsHeaders);
+  if (declaredType && !ALLOWED_UPLOAD_MIME_TYPES.has(declaredType)) {
+    return jsonResponse(
+      415,
+      { error: "Only PDF, Word .docx, and plain-text lab manuals are accepted." },
+      corsHeaders
+    );
   }
 
   const bytes = new Uint8Array(await fileEntry.arrayBuffer());
@@ -418,18 +433,43 @@ export async function handleExtractRequest(
       413,
       {
         error:
-          "Uploaded file exceeds the 4 MB PDF size limit. Try a smaller PDF, or use the fictional demo or upload a study JSON file.",
+          "Uploaded file exceeds the 4 MB document size limit. Try a smaller PDF, Word, or text file, or use the fictional demo or upload a study JSON file.",
       },
       corsHeaders
     );
   }
 
-  if (!isPdfMagicBytes(bytes)) {
+  const filename = typeof fileEntry.name === "string" ? fileEntry.name : "";
+  if (filename.toLowerCase().endsWith(".doc")) {
     return jsonResponse(
       415,
-      { error: "File does not appear to be a valid PDF document (invalid PDF header)." },
+      { error: "Legacy .doc files are not supported. Save the lab manual as .docx or PDF and try again." },
       corsHeaders
     );
+  }
+
+  const documentKind = detectStudyDocumentKind(bytes, filename, declaredType);
+  if (!documentKind) {
+    return jsonResponse(
+      415,
+      { error: "File is not a supported lab manual. Upload a PDF, Word .docx, or plain-text document." },
+      corsHeaders
+    );
+  }
+
+  let documentText: string | undefined;
+  if (documentKind === "docx") {
+    const extracted = await extractDocxPlainText(bytes);
+    if (!extracted.ok) {
+      return jsonResponse(415, { error: extracted.reason }, corsHeaders);
+    }
+    documentText = extracted.text;
+  } else if (documentKind === "txt") {
+    const extracted = decodePlainTextDocument(bytes);
+    if (!extracted.ok) {
+      return jsonResponse(415, { error: extracted.reason }, corsHeaders);
+    }
+    documentText = extracted.text;
   }
 
   if (!env.GEMINI_API_KEY) {
@@ -450,7 +490,7 @@ export async function handleExtractRequest(
       503,
       {
         error:
-          "PDF extraction is temporarily unavailable because usage limits are not configured. Use the fictional demo or upload a study JSON file.",
+          "Document extraction is temporarily unavailable because usage limits are not configured. Use the fictional demo or upload a study JSON file.",
       },
       corsHeaders
     );
@@ -474,7 +514,7 @@ export async function handleExtractRequest(
       503,
       {
         error:
-          "PDF extraction is paused to avoid paid-tier usage. Use the fictional demo or upload a study JSON file instead.",
+          "Document extraction is paused to avoid paid-tier usage. Use the fictional demo or upload a study JSON file instead.",
       },
       corsHeaders
     );
@@ -503,7 +543,7 @@ export async function handleExtractRequest(
         503,
         {
           error:
-            "PDF extraction is paused to avoid paid-tier usage. Use the fictional demo or upload a study JSON file instead.",
+            "Document extraction is paused to avoid paid-tier usage. Use the fictional demo or upload a study JSON file instead.",
         },
         corsHeaders
       );
@@ -513,7 +553,7 @@ export async function handleExtractRequest(
         429,
         {
           error:
-            "Daily PDF extraction limit reached for today (America/Los_Angeles). Try again tomorrow, or use the fictional demo or upload a study JSON file.",
+            "Daily document extraction limit reached for today (America/Los_Angeles). Try again tomorrow, or use the fictional demo or upload a study JSON file.",
         },
         corsHeaders,
         { "Retry-After": String(secondsUntilNextLosAngelesDay(nowMs)) }
@@ -524,7 +564,7 @@ export async function handleExtractRequest(
         429,
         {
           error:
-            "Your daily PDF extraction limit has been reached for today (America/Los_Angeles). Try again tomorrow, or use the fictional demo or upload a study JSON file.",
+            "Your daily document extraction limit has been reached for today (America/Los_Angeles). Try again tomorrow, or use the fictional demo or upload a study JSON file.",
         },
         corsHeaders,
         { "Retry-After": String(secondsUntilNextLosAngelesDay(nowMs)) }
@@ -534,20 +574,33 @@ export async function handleExtractRequest(
       503,
       {
         error:
-          "PDF extraction is temporarily unavailable because usage limits could not be verified. Try again later, or use the fictional demo or upload a study JSON file.",
+          "Document extraction is temporarily unavailable because usage limits could not be verified. Try again later, or use the fictional demo or upload a study JSON file.",
       },
       corsHeaders
     );
   }
 
-  const sourcePageCount = estimatePdfPageCount(bytes);
+  const sourcePageCount = documentKind === "pdf" ? estimatePdfPageCount(bytes) : null;
   const maxOutputTokens = resolveMaxOutputTokens(env.GEMINI_MAX_OUTPUT_TOKENS);
+  const sourceLabel =
+    documentKind === "pdf"
+      ? "Uploaded lab manual PDF"
+      : documentKind === "docx"
+        ? "Uploaded lab manual Word document"
+        : "Uploaded lab manual text document";
 
   try {
     const rawModelOutput = await callGeminiPdfExtraction({
       apiKey: env.GEMINI_API_KEY,
       model: env.GEMINI_MODEL || DEFAULT_MODEL,
-      pdfBytes: bytes,
+      pdfBytes: documentKind === "pdf" ? bytes : undefined,
+      documentText,
+      documentLabel:
+        documentKind === "pdf"
+          ? "lab manual PDF"
+          : documentKind === "docx"
+            ? "lab manual Word document"
+            : "lab manual text document",
       maxOutputTokens,
       fetchImpl: deps.fetchImpl,
       signal: request.signal,
@@ -555,9 +608,10 @@ export async function handleExtractRequest(
 
     const normalized = normalizeExtractionPayload(
       rawModelOutput,
-      "Uploaded lab manual PDF",
+      sourceLabel,
       false,
-      sourcePageCount
+      sourcePageCount,
+      documentKind
     );
     return jsonResponse(200, normalized, corsHeaders);
   } catch (err) {
@@ -577,7 +631,7 @@ export async function handleExtractRequest(
         503,
         {
           error:
-            "PDF extraction is paused to avoid paid-tier usage. Use the fictional demo or upload a study JSON file instead.",
+            "Document extraction is paused to avoid paid-tier usage. Use the fictional demo or upload a study JSON file instead.",
         },
         corsHeaders
       );
@@ -608,7 +662,7 @@ export async function handleExtractRequest(
       502,
       {
         error:
-          "Could not extract a study plan from the PDF. Try again, or use the fictional demo or upload a study JSON file.",
+          "Could not extract a study plan from the lab manual. Try again, or use the fictional demo or upload a study JSON file.",
       },
       corsHeaders
     );

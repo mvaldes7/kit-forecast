@@ -2,14 +2,14 @@
 
 ## Project overview
 
-**Kit Forecast** is a clinical trial sample forecasting and Monte Carlo logistics simulator built with Vite, React, TypeScript, plain CSS, and a stateless Node.js Vercel Function (`/api/extract-study`) for AI-assisted lab manual PDF extraction. It uses synthetic or non-confidential documents only (no real patient data, no employer-confidential data, separate Neon Free Postgres project for daily usage counters only, no upload storage or logging). Private hosting targets **Vercel Hobby** (project `kit-forecast` in team `michaelvaldes07-8585`, manual deployments only, Vercel Authentication set to All Deployments).
+**Kit Forecast** is a clinical trial sample forecasting and Monte Carlo logistics simulator built with Vite, React, TypeScript, plain CSS, and a stateless Node.js Vercel Function (`/api/extract-study`) for AI-assisted lab manual extraction from PDF, Word `.docx`, and plain text. It uses synthetic or non-confidential documents only (no real patient data, no employer-confidential data, separate Neon Free Postgres project for daily usage counters only, no upload storage or logging). Private hosting targets **Vercel Hobby** (project `kit-forecast` in team `michaelvaldes07-8585`, manual deployments only, Vercel Authentication set to All Deployments).
 
 ## Architecture
 
 - `src/study/`: versioned `schemaVersion: 1` study types, `parseStudy(unknown)` validator, `normalizeExtractionPayload()`, semantic diff helper, and bundled fictional study JSON (`fictionalStudy.json`). All study inputs (bundled, uploaded, edited in-app, and AI-extracted) must pass through `parseStudy`.
 - `src/engine/`: pure TypeScript enrollment schedule, UTC date math, forecast aggregation, seeded PRNG, and Monte Carlo loss simulation. **No React imports** in `src/engine/` or `src/study/`.
 - `src/ui/`: React setup, Review & Correct gate, and simulator visualization/controls. Plain CSS with custom properties in `src/index.css`.
-- `api/extract-study.ts` & `server/`: single Node.js Vercel Function entrypoint and shared server modules (`extractHandler.ts`, `gemini.ts`, `rateLimit.ts`, `usageStore.ts`). Keep relative imports in the function's import chain using explicit `.js` extensions for NodeNext ESM compatibility. `GEMINI_API_KEY` is server-side only (never prefixed with `VITE_`). Vercel typechecks this function from the root `tsconfig.json`; that file must keep `compilerOptions.module` and `strict: true`, because omitting `module` makes Vercel force `strict: false`. `npm run verify:api` repeats that Vercel-style function typecheck.
+- `api/extract-study.ts` & `server/`: single Node.js Vercel Function entrypoint and shared server modules (`extractHandler.ts`, `gemini.ts`, `docxText.ts`, `rateLimit.ts`, `usageStore.ts`). Keep relative imports in the function's import chain using explicit `.js` extensions for NodeNext ESM compatibility. `GEMINI_API_KEY` is server-side only (never prefixed with `VITE_`). Vercel typechecks this function from the root `tsconfig.json`; that file must keep `compilerOptions.module` and `strict: true`, because omitting `module` makes Vercel force `strict: false`. `npm run verify:api` repeats that Vercel-style function typecheck.
 
 ## Workflow & single-PR rule
 

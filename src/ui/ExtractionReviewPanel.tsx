@@ -150,7 +150,7 @@ export function ExtractionReviewPanel({
             <p className="card-subtitle">
               Source: <strong>{extraction.sourceLabel}</strong>
               {extraction.sourcePageCount ? ` (${extraction.sourcePageCount} pages detected)` : ""}.{" "}
-              Check page citations and flagged fields below, edit the JSON if needed, then approve
+              Check source citations and flagged fields below, edit the JSON if needed, then approve
               to run the simulator.
             </p>
           </div>
@@ -169,7 +169,7 @@ export function ExtractionReviewPanel({
           >
             <p className="confirm-discard-text">
               You have unsaved edits to this extraction. Returning to setup will discard your
-              changes and clear the selected PDF.
+              changes and clear the selected lab manual.
             </p>
             <div className="confirm-discard-actions">
               <button
@@ -241,7 +241,7 @@ export function ExtractionReviewPanel({
 
         <div className="review-section">
           <h3 className="review-subheading">
-            Source page citations ({extraction.citations.length})
+            Source citations ({extraction.citations.length})
             {isEditedByUser ? (
               <span className="citation-ref-note">
                 {" "}
@@ -251,8 +251,8 @@ export function ExtractionReviewPanel({
           </h3>
           {extraction.citations.length === 0 ? (
             <div className="loss-callout" role="alert">
-              No source page citations were returned for this extraction. Manually verify visits,
-              tube types, storage conditions, and routing against the source PDF before approving.
+              No source citations were returned for this extraction. Manually verify visits,
+              tube types, storage conditions, and routing against the source lab manual before approving.
             </div>
           ) : (
             <ul className="citation-list">
@@ -263,6 +263,8 @@ export function ExtractionReviewPanel({
                     <div className="citation-top">
                       {cit.pageStatus === "valid" && cit.page !== null ? (
                         <span className="badge badge-neutral">Page {cit.page}</span>
+                      ) : cit.pageStatus === "valid" && cit.page === null ? (
+                        <span className="badge badge-neutral">Excerpt</span>
                       ) : cit.pageStatus === "out_of_range" && cit.page !== null ? (
                         <span className="badge badge-warn">
                           Page {cit.page} (exceeds {extraction.sourcePageCount}-page PDF)
