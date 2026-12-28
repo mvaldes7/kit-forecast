@@ -138,7 +138,7 @@ These are proposals only and need Mike's decision before any work starts:
 ## Document format & AI privacy notes (PR #2)
 
 - **Accepted file formats:** The AI import workflow accepts **PDF, Word `.docx`, and plain-text lab manuals (up to 4 MB)** plus **structured study JSON**. Legacy `.doc` files are not supported.
-- **AI extraction privacy:** Kit Forecast does not store uploaded files or extracted content. Uploaded PDFs, or text extracted in memory from Word `.docx` and plain-text lab manuals, are sent to Google Gemini (`gemini-3.5-flash-lite`) for extraction. On Gemini's free tier, Google may use submitted content to improve its products and human reviewers may read it (`https://ai.google.dev/gemini-api/terms`). Upload only synthetic or non-confidential documents.
+- **AI extraction privacy:** Kit Forecast does not store uploaded files or extracted content. Uploaded PDFs, or text extracted in memory from Word `.docx` and plain-text lab manuals, are sent to Google Gemini (`gemini-3.5-flash-lite`) for extraction. On Gemini's free tier, Google may use submitted content to improve its products and human reviewers may read it (`https://ai.google.dev/gemini-api/terms`). Upload only synthetic or non-confidential documents. Each extraction request also records a daily usage counter in Neon Postgres (daily-rotated salted SHA-256 IP hashes; raw IPs are never stored). Rows older than 48 hours are deleted on the next extraction request, so old rows remain while the app is idle. The Stage 1 privacy notice in `src/ui/SetupScreen.tsx` discloses this.
 
 ## Hosting architecture notes (PR #3)
 

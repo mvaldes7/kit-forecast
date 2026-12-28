@@ -14,6 +14,12 @@ import { buildMockLabManualExtraction } from "../study/fictionalExtractionDemo";
 import { isValidIsoDate, parseStudyJsonText } from "../study/parseStudy";
 import { formatExtractionHttpError } from "./extractErrors";
 import {
+  GEMINI_API_TERMS_HREF,
+  PRIVACY_HEADING,
+  PRIVACY_UPLOAD_COPY,
+  PRIVACY_USAGE_COPY,
+} from "./privacyNotice";
+import {
   MAX_STUDY_UPLOAD_BYTES,
   type EnrollmentParams,
   type StudyPlan,
@@ -668,24 +674,24 @@ export function SetupScreen({
               </p>
             </div>
           </div>
-
-          <div className="privacy-box">
-            <strong>Privacy &amp; data handling:</strong> Kit Forecast does not store uploaded files
-            or extracted content. Uploaded PDFs, or text extracted in memory from Word .docx and
-            plain-text lab manuals, are sent to Google Gemini for extraction. On
-            Gemini&apos;s free tier, Google may use submitted content to improve its products and
-            human reviewers may read it (
-            <a
-              className="privacy-link"
-              href="https://ai.google.dev/gemini-api/terms"
-              target="_blank"
-              rel="noreferrer"
-            >
-              Gemini API terms
-            </a>
-            ). Upload only synthetic or non-confidential documents.
-          </div>
         </section>
+
+        <aside className="privacy-box" aria-labelledby="privacy-heading">
+          <h3 id="privacy-heading" className="privacy-heading">
+            {PRIVACY_HEADING}
+          </h3>
+          <p>{PRIVACY_UPLOAD_COPY}</p>
+          <p>{PRIVACY_USAGE_COPY}</p>
+          <a
+            className="privacy-link"
+            href={GEMINI_API_TERMS_HREF}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Gemini API terms
+            <span className="sr-only"> (opens in a new tab)</span>
+          </a>
+        </aside>
       </form>
     </div>
   );
