@@ -10,6 +10,7 @@ interface FlowDiagramProps {
   currentWeekIndex: number;
   cumulativeMode: boolean;
   selectedDestinationId: string | null;
+  expanded?: boolean;
   onSelectDestination: (destId: string | null) => void;
 }
 
@@ -19,6 +20,7 @@ export function FlowDiagram({
   currentWeekIndex,
   cumulativeMode,
   selectedDestinationId,
+  expanded = false,
   onSelectDestination,
 }: FlowDiagramProps) {
   const stats = useMemo(() => {
@@ -151,7 +153,7 @@ export function FlowDiagram({
         : `${formatInt(stats.preSplitDirectTubesLost)} direct whole tubes (no split)`;
 
   return (
-    <section className="card" aria-labelledby="flow-heading">
+    <section className={`card flow-card${expanded ? " is-expanded" : ""}`} aria-labelledby="flow-heading">
       <div className="card-header">
         <div>
           <h2 id="flow-heading" className="card-title">
@@ -159,8 +161,11 @@ export function FlowDiagram({
           </h2>
           <p className="card-subtitle">
             {cumulativeMode
-              ? `Cumulative through Week ${currentWeekIndex + 1} (representative run #${trace.iterationIndex + 1}). Click a destination lab to filter the inspector.`
-              : `Week ${currentWeekIndex + 1} activity (representative run #${trace.iterationIndex + 1}). Click a destination lab to filter the inspector.`}
+              ? `Cumulative through Week ${currentWeekIndex + 1} (representative run #${trace.iterationIndex + 1}).`
+              : `Week ${currentWeekIndex + 1} activity (representative run #${trace.iterationIndex + 1}).`}{" "}
+            {expanded
+              ? "Click a destination lab to highlight it. Exit expand view to inspect samples."
+              : "Click a destination lab to filter the inspector."}
           </p>
         </div>
         {selectedDestinationId ? (

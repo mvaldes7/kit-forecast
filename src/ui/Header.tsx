@@ -9,6 +9,7 @@ interface HeaderProps {
   onToggleControls: () => void;
   controlsOpen: boolean;
   onResetDefaults: () => void;
+  timeLapseExpanded?: boolean;
 }
 
 export function Header({
@@ -20,6 +21,7 @@ export function Header({
   onToggleControls,
   controlsOpen,
   onResetDefaults,
+  timeLapseExpanded = false,
 }: HeaderProps) {
   return (
     <header className="app-header">
@@ -91,15 +93,17 @@ export function Header({
               >
                 Reset defaults
               </button>
-              <button
-                type="button"
-                className="btn btn-primary mobile-controls-toggle"
-                aria-expanded={controlsOpen}
-                aria-controls="controls-panel"
-                onClick={onToggleControls}
-              >
-                {controlsOpen ? "Hide parameters" : "Parameters"}
-              </button>
+              {timeLapseExpanded ? null : (
+                <button
+                  type="button"
+                  className="btn btn-primary mobile-controls-toggle"
+                  aria-expanded={controlsOpen}
+                  aria-controls="controls-panel"
+                  onClick={onToggleControls}
+                >
+                  {controlsOpen ? "Hide parameters" : "Parameters"}
+                </button>
+              )}
             </>
           ) : null}
         </div>
