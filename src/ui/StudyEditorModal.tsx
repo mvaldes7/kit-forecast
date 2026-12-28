@@ -203,9 +203,9 @@ export function StudyEditorModal({
         </div>
 
         <p className="ai-roadmap-note">
-          You can also import a lab manual PDF from the Stage 1 setup screen. Extracted plans use
-          this same <code>schemaVersion: 1</code> format with source-page citations and user review
-          before simulation.
+          You can also import a lab manual PDF, Word .docx, or plain-text file from the Stage 1 setup
+          screen. Extracted plans use this same <code>schemaVersion: 1</code> format with source
+          citations and user review before simulation.
         </p>
 
         <div aria-live="polite" className="validation-status">

@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  isPdfMagicBytes,
-  MAX_PDF_UPLOAD_BYTES,
+  detectStudyDocumentKind,
+  MAX_DOCUMENT_UPLOAD_BYTES,
+  STUDY_DOCUMENT_ACCEPT,
+  studyDocumentKindLabel,
+  type StudyDocumentKind,
+} from "../study/documentFormats";
+import {
   normalizeExtractionPayload,
   type StudyExtractionResult,
 } from "../study/extraction";
@@ -133,6 +138,7 @@ export function SetupScreen({
   onExtractionReady,
 }: SetupScreenProps) {
   const [selectedPdf, setSelectedPdf] = useState<File | null>(null);
+  const [selectedKind, setSelectedKind] = useState<StudyDocumentKind | null>(null);
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [jsonErrors, setJsonErrors] = useState<StudyValidationError[]>([]);
@@ -165,33 +171,45 @@ export function SetupScreen({
     setPdfError(null);
     if (!file) {
       setSelectedPdf(null);
+      setSelectedKind(null);
       return;
     }
     if (file.size <= 0) {
       setSelectedPdf(null);
-      setPdfError("The selected PDF file is empty.");
+      setSelectedKind(null);
+      setPdfError("The selected lab manual file is empty.");
       return;
     }
-    if (file.size > MAX_PDF_UPLOAD_BYTES) {
+    if (file.size > MAX_DOCUMENT_UPLOAD_BYTES) {
       setSelectedPdf(null);
+      setSelectedKind(null);
       setPdfError(
-        `File "${file.name}" exceeds the ${Math.round(MAX_PDF_UPLOAD_BYTES / (1024 * 1024))} MB PDF limit.`
+        `File "${file.name}" exceeds the ${Math.round(MAX_DOCUMENT_UPLOAD_BYTES / (1024 * 1024))} MB document limit.`
       );
       return;
     }
-    const headerBuf = await file.slice(0, 8).arrayBuffer();
-    if (!isPdfMagicBytes(new Uint8Array(headerBuf))) {
+    if (file.name.toLowerCase().endsWith(".doc")) {
       setSelectedPdf(null);
-      setPdfError(`"${file.name}" is not a valid PDF document (missing %PDF- header).`);
+      setSelectedKind(null);
+      setPdfError("Legacy .doc files are not supported. Save the lab manual as .docx or PDF and try again.");
+      return;
+    }
+    const headerBuf = await file.slice(0, 4096).arrayBuffer();
+    const kind = detectStudyDocumentKind(new Uint8Array(headerBuf), file.name, file.type);
+    if (!kind) {
+      setSelectedPdf(null);
+      setSelectedKind(null);
+      setPdfError(`"${file.name}" is not a PDF, Word .docx, or plain-text lab manual.`);
       return;
     }
     setSelectedPdf(file);
+    setSelectedKind(kind);
   };
 
   const handleSubmitPdf = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedPdf) {
-      setPdfError("Choose a lab manual PDF first, or use the fictional demo or JSON upload below.");
+      setPdfError("Choose a lab manual PDF, Word .docx, or text file first, or use the fictional demo or JSON upload below.");
       return;
     }
     const enrollmentError = validateSetupEnrollment(enrollment);
@@ -274,14 +292,25 @@ export function SetupScreen({
         return;
       }
 
-      const result = normalizeExtractionPayload(payload, selectedPdf.name, false);
+      const result = normalizeExtractionPayload(
+        payload,
+        selectedPdf.name,
+        false,
+        typeof payload === "object" &&
+          payload !== null &&
+          "sourcePageCount" in payload &&
+          typeof (payload as { sourcePageCount?: unknown }).sourcePageCount === "number"
+          ? ((payload as { sourcePageCount: number }).sourcePageCount)
+          : null,
+        selectedKind ?? "pdf"
+      );
       onExtractionReady(result);
     } catch (err) {
       if (requestGenRef.current !== myGen) return;
       if (err instanceof DOMException && err.name === "AbortError") {
         if (timedOut) {
           setPdfError(
-            "Extraction timed out after 30 seconds. Try a smaller PDF, retry in a moment, or use the fictional demo."
+            "Extraction timed out after 30 seconds. Try a smaller lab manual, retry in a moment, or use the fictional demo."
           );
         }
         return;
@@ -365,13 +394,12 @@ export function SetupScreen({
       <form className="setup-grid" onSubmit={handleSubmitPdf} noValidate>
         <section className="card setup-card" aria-labelledby="upload-heading">
           <h2 id="upload-heading" ref={headingRef} tabIndex={-1} className="card-title">
-            1. Upload lab manual (PDF)
+            1. Upload lab manual
           </h2>
           <p className="card-subtitle">
-            Upload a synthetic or non-confidential lab manual PDF (PDF and study JSON only; Word
-            and other document formats are not yet supported). Kit Forecast extracts visits, tube
-            codes, aliquots, storage rules, stability windows, and routes with page citations for
-            your review before simulating.
+            Upload a synthetic or non-confidential lab manual as a PDF, Word .docx, or plain-text
+            file. Kit Forecast extracts visits, tube codes, aliquots, storage rules, stability
+            windows, and routes with source citations for your review before simulating.
           </p>
 
           <div
@@ -387,7 +415,7 @@ export function SetupScreen({
               ref={pdfInputRef}
               id="lab-manual-pdf-input"
               type="file"
-              accept=".pdf,application/pdf"
+              accept={STUDY_DOCUMENT_ACCEPT}
               className="sr-only"
               tabIndex={-1}
               aria-hidden="true"
@@ -399,12 +427,12 @@ export function SetupScreen({
 
             <div className="dropzone-body">
               <div className="dropzone-title">
-                {selectedPdf ? selectedPdf.name : "Drop a lab manual PDF here"}
+                {selectedPdf ? selectedPdf.name : "Drop a lab manual here"}
               </div>
               <p className="dropzone-sub">
-                {selectedPdf
-                  ? `${(selectedPdf.size / 1024).toFixed(1)} KB · Valid PDF header detected`
-                  : "PDF only, up to 4 MB. Kit Forecast does not store uploaded files."}
+                {selectedPdf && selectedKind
+                  ? `${(selectedPdf.size / 1024).toFixed(1)} KB · ${studyDocumentKindLabel(selectedKind)} detected`
+                  : "PDF, Word .docx, or plain text, up to 4 MB. Kit Forecast does not store uploaded files."}
               </p>
               <div className="dropzone-actions">
                 <button
@@ -413,7 +441,7 @@ export function SetupScreen({
                   disabled={submitting}
                   onClick={() => pdfInputRef.current?.click()}
                 >
-                  {selectedPdf ? "Choose a different PDF…" : "Choose lab manual PDF…"}
+                  {selectedPdf ? "Choose a different file…" : "Choose lab manual…"}
                 </button>
                 {selectedPdf && !submitting ? (
                   <button
@@ -421,6 +449,7 @@ export function SetupScreen({
                     className="btn btn-ghost"
                     onClick={() => {
                       setSelectedPdf(null);
+                      setSelectedKind(null);
                       setPdfError(null);
                       if (pdfInputRef.current) pdfInputRef.current.value = "";
                     }}
@@ -463,13 +492,13 @@ export function SetupScreen({
               ) : null}
             </div>
             <p className="field-hint">
-              You will review extracted fields, page citations, and flagged items before simulation
+              You will review extracted fields, source citations, and flagged items before simulation
               results are finalized.
             </p>
           </div>
 
           <div className="alt-sources">
-            <h3 className="alt-sources-title">Or start without a live PDF upload</h3>
+            <h3 className="alt-sources-title">Or start without a live lab manual upload</h3>
             <div className="alt-sources-actions">
               <button
                 type="button"
@@ -526,7 +555,7 @@ export function SetupScreen({
             2. Enrollment specifications
           </h2>
           <p className="card-subtitle">
-            Define your study’s enrollment plan now. Applied to PDF extractions and the built-in
+            Define your study’s enrollment plan now. Applied to lab manual extractions and the built-in
             sample study (uploaded study JSON files use their own enrollment settings).
           </p>
 
@@ -642,7 +671,8 @@ export function SetupScreen({
 
           <div className="privacy-box">
             <strong>Privacy &amp; data handling:</strong> Kit Forecast does not store uploaded files
-            or extracted content. Uploaded PDFs are sent to Google Gemini for extraction. On
+            or extracted content. Uploaded PDFs, or text extracted in memory from Word .docx and
+            plain-text lab manuals, are sent to Google Gemini for extraction. On
             Gemini&apos;s free tier, Google may use submitted content to improve its products and
             human reviewers may read it (
             <a

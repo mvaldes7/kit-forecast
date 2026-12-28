@@ -137,8 +137,8 @@ These are proposals only and need Mike's decision before any work starts:
 
 ## Document format & AI privacy notes (PR #2)
 
-- **Accepted file formats:** The current AI import workflow accepts **PDF lab manuals (up to 4 MB)** and **structured study JSON** only. Word (.docx) and other study document formats are not yet supported (tracked as `M6-8` in `ROADMAP.md`).
-- **AI extraction privacy:** Kit Forecast does not store uploaded files or extracted content. Uploaded PDFs are sent to Google Gemini (`gemini-3.5-flash-lite`) for extraction. On Gemini's free tier, Google may use submitted content to improve its products and human reviewers may read it (`https://ai.google.dev/gemini-api/terms`). Upload only synthetic or non-confidential documents.
+- **Accepted file formats:** The AI import workflow accepts **PDF, Word `.docx`, and plain-text lab manuals (up to 4 MB)** plus **structured study JSON**. Legacy `.doc` files are not supported.
+- **AI extraction privacy:** Kit Forecast does not store uploaded files or extracted content. Uploaded PDFs, or text extracted in memory from Word `.docx` and plain-text lab manuals, are sent to Google Gemini (`gemini-3.5-flash-lite`) for extraction. On Gemini's free tier, Google may use submitted content to improve its products and human reviewers may read it (`https://ai.google.dev/gemini-api/terms`). Upload only synthetic or non-confidential documents.
 
 ## Hosting architecture notes (PR #3)
 

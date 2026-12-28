@@ -27,14 +27,14 @@ Clinical trial sample collection, routing, and Monte Carlo logistics simulator f
 
 Kit Forecast serves both the Vite frontend and a Node.js Vercel Function (`/api/extract-study`) from a single Vercel project, reusing the shared `parseStudy()` and `normalizeExtractionPayload()` boundaries.
 
-1. **Stage 1 — Setup & intake:** Upload a lab manual PDF (validated for `%PDF-` magic bytes and **4 MB max**, comfortably under Vercel Hobby's 4.5 MB request body limit) and configure enrollment specs, or open the fictional `AURORA-301` study, upload a study JSON, or try the mocked fictional `HELIOS-204` lab manual demo.
-2. **Review & Correct gate:** Extracted visits, tube codes, storage rules, stability windows, and aliquot routes open with source PDF page citations, flagged missing/uncertain fields, per-field semantic edit indicators, and live `parseStudy()` schema validation. Simulation runs only after user approval.
+1. **Stage 1 — Setup & intake:** Upload a lab manual PDF, Word `.docx`, or plain-text file (validated by format and **4 MB max**, comfortably under Vercel Hobby's 4.5 MB request body limit) and configure enrollment specs, or open the fictional `AURORA-301` study, upload a study JSON, or try the mocked fictional `HELIOS-204` lab manual demo.
+2. **Review & Correct gate:** Extracted visits, tube codes, storage rules, stability windows, and aliquot routes open with source citations, flagged missing/uncertain fields, per-field semantic edit indicators, and live `parseStudy()` schema validation. Simulation runs only after user approval.
 3. **Stage 2 — Interactive simulator:** Full timeline, sample flow diagram, inspector, and live enrollment/loss controls (with edited-field indicator carried from review).
 
 ### Privacy & data handling
 
-- **Zero storage or logging:** Kit Forecast does not store or log uploaded PDF bytes, filenames, or extracted study content.
-- **Google Gemini free tier:** Uploaded PDFs are sent to Google Gemini (`gemini-3.5-flash-lite`) using the server-side `GEMINI_API_KEY` (never prefixed with `VITE_`). On Gemini's free tier, Google may use submitted content to improve its products and human reviewers may read it ([Gemini API Terms](https://ai.google.dev/gemini-api/terms)). Upload only synthetic or non-confidential documents.
+- **Zero storage or logging:** Kit Forecast does not store or log uploaded lab manual bytes, filenames, or extracted study content.
+- **Google Gemini free tier:** Uploaded PDFs, or text extracted in memory from Word `.docx` and plain-text lab manuals, are sent to Google Gemini (`gemini-3.5-flash-lite`) using the server-side `GEMINI_API_KEY` (never prefixed with `VITE_`). On Gemini's free tier, Google may use submitted content to improve its products and human reviewers may read it ([Gemini API Terms](https://ai.google.dev/gemini-api/terms)). Upload only synthetic or non-confidential documents.
 
 ### Fail-closed security & honest limitations
 

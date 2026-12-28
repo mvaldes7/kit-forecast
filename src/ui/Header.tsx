@@ -62,7 +62,7 @@ export function Header({
             <p className="app-subtitle">
               {stage === "simulate"
                 ? study.title
-                : "Upload a lab manual PDF and enrollment plan, review extracted routes, then simulate sample logistics."}
+                : "Upload a lab manual and enrollment plan, review extracted routes, then simulate sample logistics."}
             </p>
           </div>
         </div>
