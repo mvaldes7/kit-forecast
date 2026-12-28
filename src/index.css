@@ -325,6 +325,7 @@ body {
   gap: 14px;
   position: sticky;
   top: 16px;
+  min-width: 0;
 }
 
 .mobile-controls-toggle {
@@ -762,6 +763,8 @@ body {
 .table-scroll {
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .data-table {
@@ -1784,4 +1787,165 @@ body {
   background: rgba(15, 118, 110, 0.14);
   color: #0f766e;
   vertical-align: middle;
+}
+
+/* Tube-code loss overrides */
+.override-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.override-heading-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.override-title {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 700;
+  text-wrap: balance;
+}
+
+.override-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.override-tube {
+  margin: 0;
+  padding: 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-inner);
+  min-width: 0;
+}
+
+.override-tube-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 0 2px;
+  margin-bottom: 8px;
+}
+
+.override-tube-code {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.override-tube-label {
+  display: block;
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.override-stage-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.override-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.override-cell-label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.override-input {
+  min-width: 0;
+  width: 100%;
+}
+
+.override-fallback {
+  margin: 0;
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+/* Median usable yield by tube code */
+.yield-chart {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.yield-bar-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 2fr) auto;
+  gap: 8px 12px;
+  align-items: center;
+}
+
+.yield-bar-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.yield-bar-code {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.yield-bar-name {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.yield-bar-track {
+  height: 12px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  overflow: hidden;
+}
+
+.yield-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  min-width: 0;
+}
+
+.yield-bar-value {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  min-width: 5.5rem;
+  font-size: 0.88rem;
+}
+
+.yield-bar-count {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+@media (max-width: 760px) {
+  .yield-bar-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .yield-bar-value {
+    align-items: flex-start;
+  }
 }

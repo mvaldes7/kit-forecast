@@ -1,11 +1,18 @@
 import { useEffect, useState } from "react";
 import type { ForecastResult } from "../engine/forecast";
-import type { EnrollmentParams, LossAssumptions } from "../study/types";
+import { pruneTubeLossOverrides } from "../engine/tubeLoss";
+import type {
+  EnrollmentParams,
+  LossAssumptions,
+  TubeLossOverrideStage,
+  TubeTypeSpec,
+} from "../study/types";
 import { formatInt } from "./format";
 
 interface ControlsDrawerProps {
   enrollment: EnrollmentParams;
   assumptions: LossAssumptions;
+  tubeTypes: TubeTypeSpec[];
   forecast: ForecastResult | null;
   open: boolean;
   onChangeEnrollment: (patch: Partial<EnrollmentParams>) => void;
@@ -232,14 +239,146 @@ function PercentInput({
   );
 }
 
+interface OverridePercentCellProps {
+  id: string;
+  label: string;
+  visibleLabel: string;
+  globalRate: number;
+  overrideRate: number | undefined;
+  onCommit: (next: number | undefined) => void;
+}
+
+function OverridePercentCell({
+  id,
+  label,
+  visibleLabel,
+  globalRate,
+  overrideRate,
+  onCommit,
+}: OverridePercentCellProps) {
+  const globalPct = Math.round(globalRate * 1000) / 10;
+  const overridePct =
+    typeof overrideRate === "number" ? Math.round(overrideRate * 1000) / 10 : null;
+  const [text, setText] = useState<string>(overridePct === null ? "" : String(overridePct));
+  const [focused, setFocused] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!focused) {
+      setText(overridePct === null ? "" : String(overridePct));
+      setError(null);
+    }
+  }, [overridePct, focused]);
+
+  const commitRaw = (raw: string, clampInvalid: boolean) => {
+    const trimmed = raw.trim();
+    if (trimmed === "") {
+      setError(null);
+      onCommit(undefined);
+      setText("");
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) {
+      if (clampInvalid && Number.isFinite(parsed)) {
+        const clamped = Math.max(0, Math.min(100, Math.round(parsed * 10) / 10));
+        onCommit(clamped / 100);
+        setText(String(clamped));
+        setError(null);
+        return;
+      }
+      setError("Must be between 0% and 100%, or blank to use the global rate.");
+      if (clampInvalid) {
+        setText(overridePct === null ? "" : String(overridePct));
+        setError(null);
+      }
+      return;
+    }
+    const rounded = Math.round(parsed * 10) / 10;
+    setError(null);
+    onCommit(rounded / 100);
+    if (clampInvalid) setText(String(rounded));
+  };
+
+  return (
+    <div className="override-cell">
+      <label htmlFor={id} className="override-cell-label">
+        {visibleLabel}
+        <span className="sr-only"> ({label})</span>
+      </label>
+      <input
+        id={id}
+        type="number"
+        inputMode="decimal"
+        min={0}
+        max={100}
+        step={0.5}
+        value={text}
+        placeholder={`${globalPct.toFixed(1)}`}
+        autoComplete="off"
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? `${id}-err` : `${id}-hint`}
+        onFocus={() => setFocused(true)}
+        onChange={(e) => {
+          setText(e.target.value);
+          commitRaw(e.target.value, false);
+        }}
+        onBlur={() => {
+          setFocused(false);
+          commitRaw(text, true);
+        }}
+        className="number-input override-input"
+      />
+      <p id={`${id}-hint`} className="override-fallback tabular-nums">
+        {overridePct === null ? `Global ${globalPct.toFixed(1)}%` : "Override"}
+      </p>
+      {error ? (
+        <p id={`${id}-err`} className="field-error" role="status" aria-live="polite">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+const OVERRIDE_STAGE_LABELS: Record<TubeLossOverrideStage, string> = {
+  missedCollection: "Missed collection",
+  improperStorage: "Improper storage",
+  destruction: "Destruction",
+};
+
 export function ControlsDrawer({
   enrollment,
   assumptions,
+  tubeTypes,
   forecast,
   open,
   onChangeEnrollment,
   onChangeAssumptions,
 }: ControlsDrawerProps) {
+  const overrides = assumptions.tubeLossOverrides ?? {};
+  const hasOverrides = Object.keys(overrides).length > 0;
+
+  const updateOverride = (
+    tubeCode: string,
+    stage: TubeLossOverrideStage,
+    next: number | undefined
+  ) => {
+    const current = { ...(assumptions.tubeLossOverrides ?? {}) };
+    const entry = { ...(current[tubeCode] ?? {}) };
+    if (typeof next === "number") {
+      entry[stage] = next;
+    } else {
+      delete entry[stage];
+    }
+    if (Object.keys(entry).length === 0) {
+      delete current[tubeCode];
+    } else {
+      current[tubeCode] = entry;
+    }
+    onChangeAssumptions({ tubeLossOverrides: pruneTubeLossOverrides(current) });
+  };
+
   return (
     <aside
       id="controls-panel"
@@ -371,6 +510,64 @@ export function ControlsDrawer({
             onChange={(v) => onChangeAssumptions({ destruction: v })}
           />
 
+          <div className="override-block">
+            <div className="override-heading-row">
+              <h3 className="override-title">Tube-code overrides</h3>
+              {hasOverrides ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => onChangeAssumptions({ tubeLossOverrides: undefined })}
+                >
+                  Clear overrides
+                </button>
+              ) : null}
+            </div>
+            <p className="field-hint">
+              Optional fictional rates by tube code for missed collection, improper storage, and
+              destruction. Leave a field blank to use the global slider. Transit loss stays global
+              and shipment-level. After a split, child aliquots keep the parent tube code and use
+              that tube’s rate.
+            </p>
+            <div className="override-list">
+              {tubeTypes.map((tt) => (
+                <fieldset key={tt.code} className="override-tube">
+                  <legend className="override-tube-legend">
+                    <span className="override-tube-code" translate="no">
+                      {tt.code}
+                    </span>
+                    <span className="override-tube-label">{tt.label}</span>
+                  </legend>
+                  <div className="override-stage-grid">
+                    {(
+                      [
+                        "missedCollection",
+                        "improperStorage",
+                        "destruction",
+                      ] as TubeLossOverrideStage[]
+                    ).map((stage) => (
+                      <OverridePercentCell
+                        key={stage}
+                        id={`ovr-${tt.code}-${stage}`}
+                        visibleLabel={
+                          stage === "missedCollection"
+                            ? "Missed"
+                            : stage === "improperStorage"
+                              ? "Storage"
+                              : "Destroyed"
+                        }
+                        label={`${tt.code} ${OVERRIDE_STAGE_LABELS[stage]} override, percent`}
+                        globalRate={assumptions[stage]}
+                        overrideRate={overrides[tt.code]?.[stage]}
+                        onCommit={(next) => updateOverride(tt.code, stage, next)}
+                      />
+                    ))}
+                  </div>
+                </fieldset>
+              ))}
+            </div>
+          </div>
+
           <p className="field-hint">
             Stability expiry compares sampled handling time with each tube or aliquot’s study
             stability hours. Each run samples 0.5× to 1.5× these typical hours so late pickup and
@@ -453,7 +650,13 @@ export function ControlsDrawer({
           </li>
           <li>
             <strong>Shipment grouping:</strong> Samples batch weekly by site, destination, and week.
-            Transit loss is drawn once per shipment.
+            Transit loss is drawn once per shipment and stays global even when tube-code overrides
+            are set.
+          </li>
+          <li>
+            <strong>Tube-code overrides:</strong> Optional fictional rates can replace the global
+            missed-collection, improper-storage, and destruction assumptions for a tube code. Blank
+            fields fall back to the global sliders. Child aliquots keep the parent tube code.
           </li>
           <li>
             <strong>Stability windows:</strong> Inbound dwell (site hold + inbound transit) is

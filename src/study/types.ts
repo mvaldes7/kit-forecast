@@ -71,6 +71,25 @@ export const DEFAULT_PROCESSING_HOURS = 6;
 export const DEFAULT_OUTBOUND_TRANSIT_HOURS = 18;
 export const MAX_DWELL_HOURS = 336;
 
+export const TUBE_LOSS_OVERRIDE_STAGES = [
+  "missedCollection",
+  "improperStorage",
+  "destruction",
+] as const;
+
+export type TubeLossOverrideStage = (typeof TUBE_LOSS_OVERRIDE_STAGES)[number];
+
+/**
+ * Optional per-tubeCode replacements for entity-level loss rates.
+ * Omitted stages fall back to the matching global LossAssumptions rate.
+ * Transit loss is not overridable; it stays shipment-level.
+ */
+export interface TubeLossOverride {
+  missedCollection?: number; // 0..1
+  improperStorage?: number; // 0..1
+  destruction?: number; // 0..1
+}
+
 export interface LossAssumptions {
   seed: number;
   iterations: number;
@@ -87,6 +106,12 @@ export interface LossAssumptions {
   inboundTransitHours: number;
   processingHours: number;
   outboundTransitHours: number;
+  /**
+   * Optional per-tubeCode overrides for missed collection, improper storage,
+   * and destruction. Omitted entirely when unused so existing studies keep
+   * identical behavior.
+   */
+  tubeLossOverrides?: Record<string, TubeLossOverride>;
 }
 
 export interface StudyPlan {

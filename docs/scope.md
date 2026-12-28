@@ -80,8 +80,9 @@ Both groups look at the same study plan from different ends of the sample journe
   - loss in transit (applied per shipment so all items in a lost shipment fail together)
   - destruction
   - stability expiry (inbound dwell vs parent-tube stability hours before aliquoting; total dwell through outbound transit vs each aliquot window; typical handling hours are editable assumptions, with each run sampling 0.5× to 1.5×)
-- Every probability is labeled as a fictional assumption until a team supplies its own data.
-- Results show the median and the 10th to 90th percentile range across simulated runs for tubes collected, shipments, and usable samples received at each destination.
+- Optional per-tube-code overrides for missed collection, improper storage, and destruction. Omitted overrides fall back to the global rates. Transit loss stays global and shipment-level. After a split, child aliquots keep the parent tube code and use that tube’s rate. Overrides live in study JSON (`defaultAssumptions.tubeLossOverrides`) and can be edited in the loss drawer.
+- Every probability is labeled as a fictional assumption until a team supplies its own data. AURORA-301 does not ship literature-derived per-tube percentages.
+- Results show the median and the 10th to 90th percentile range across simulated runs for tubes collected, shipments, usable samples received at each destination, and median usable yield by tube code (chart plus table alternative).
 
 ### 6.6 Visualization
 

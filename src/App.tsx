@@ -15,6 +15,7 @@ import { KpiStrip } from "./ui/KpiStrip";
 import { PlaybackBar } from "./ui/PlaybackBar";
 import { SetupScreen } from "./ui/SetupScreen";
 import { StudyEditorModal } from "./ui/StudyEditorModal";
+import { TubeCodeYield } from "./ui/TubeCodeYield";
 import {
   COLLAPSE_VIEW_STATUS,
   EXPAND_VIEW_STATUS,
@@ -323,6 +324,12 @@ export function App() {
                     simulation={simulation}
                     totalWeeks={forecastResult.totalWeeks}
                   />
+
+                  <TubeCodeYield
+                    study={study}
+                    simulation={simulation}
+                    totalWeeks={forecastResult.totalWeeks}
+                  />
                 </div>
               </>
             ) : null}
@@ -331,6 +338,7 @@ export function App() {
           <ControlsDrawer
             enrollment={enrollment}
             assumptions={assumptions}
+            tubeTypes={study.tubeTypes}
             forecast={forecastResult && forecastResult.ok ? forecastResult : null}
             open={controlsOpen && !timeLapseExpanded}
             onChangeEnrollment={handleChangeEnrollment}
