@@ -9,7 +9,8 @@ import type {
 /**
  * StudyPlan v2 population types, v1 → in-memory v2 mapping, and helpers (M8-1 / M8-2).
  * parseStudy() accepts schemaVersion 1 and authored schemaVersion 2.
- * The forecast engine, Review gate, and extraction prompt still consume StudyPlan v1.
+ * The forecast engine and Review gate still consume StudyPlan v1.
+ * Extraction (M8-3) may emit schemaVersion 2 drafts with populations and applicability.
  * Decisions: docs/adrs/0001-studyplan-v2-populations.md
  */
 

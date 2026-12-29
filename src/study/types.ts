@@ -117,9 +117,9 @@ export interface LossAssumptions {
 }
 
 /**
- * Runtime study plan consumed by the forecast engine, Review gate, and
- * extraction prompt. schemaVersion stays 1. Authored schemaVersion 2 is
- * validated by parseStudy() (M8-2) as StudyPlanV2 in schemaV2.ts.
+ * Runtime study plan consumed by the forecast engine and Review gate.
+ * schemaVersion stays 1. Authored schemaVersion 2 is validated by parseStudy()
+ * (M8-2) as StudyPlanV2 in schemaV2.ts. Extraction may return v2 drafts.
  */
 export interface StudyPlan {
   schemaVersion: 1;

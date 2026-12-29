@@ -101,7 +101,7 @@ const MAX_UNRESOLVED = 80;
 const MAX_SITE_IDS = 50;
 
 export const RUNTIME_V1_ONLY_MESSAGE =
-  "schemaVersion 2 parsed successfully, but the current simulator, review gate, and extraction flow still require schemaVersion 1.";
+  "schemaVersion 2 parsed successfully, but the current simulator and Review gate still require schemaVersion 1.";
 
 export function parseStudyV2(input: Record<string, unknown>): ParseStudyResult {
   const errors: StudyValidationError[] = [];

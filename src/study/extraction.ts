@@ -3,7 +3,14 @@ import {
   isPdfMagicBytes,
   type StudyDocumentKind,
 } from "./documentFormats.js";
-import { asStudyPlanV1, parseStudy } from "./parseStudy.js";
+import {
+  applyPopulationExtractionNormalization,
+  mergeCitationInputs,
+  pushUniqueFlag,
+  pushUniqueWarning,
+  unresolvedCitationsFromDraft,
+} from "./extractionPopulations.js";
+import { parseStudy } from "./parseStudy.js";
 import type { StudyPlan, StudyValidationError } from "./types.js";
 
 // 4 MB cap verified at ~4 ms base64 CPU in workerd (well under Workers Free 10 ms CPU & 128 MB RAM limits)
@@ -164,26 +171,12 @@ function sanitizeUncertainFields(raw: unknown): UncertainField[] {
   return out;
 }
 
-function pushUniqueWarning(warnings: string[], message: string): void {
-  if (!warnings.includes(message)) {
-    warnings.push(message);
-  }
-}
-
-function pushUniqueFlag(flags: UncertainField[], flag: UncertainField): void {
-  const exists = flags.some(
-    (f) => f.path === flag.path && f.severity === flag.severity && f.reason === flag.reason
-  );
-  if (!exists) {
-    flags.push(flag);
-  }
-}
-
 /**
  * Validates raw model or worker JSON output through the shared parseStudy() boundary.
  * Idempotent: deduplicates warnings and uncertain flags when run on both Worker and frontend.
  * Flags missing citations, invalid citation page values, out-of-range page numbers,
- * and unverified page counts (e.g. compressed PDF object streams).
+ * unverified page counts (e.g. compressed PDF object streams), and schemaVersion 2
+ * population/applicability issues (never rewritten as shared).
  */
 export function normalizeExtractionPayload(
   rawPayload: unknown,
@@ -215,7 +208,7 @@ export function normalizeExtractionPayload(
       : null);
 
   const studyDraft = "study" in rawPayload ? rawPayload.study : rawPayload.studyDraft ?? {};
-  const parsed = asStudyPlanV1(parseStudy(studyDraft));
+  const parsed = parseStudy(studyDraft);
   const warnings: string[] = [];
   if (Array.isArray(rawPayload.warnings)) {
     for (const w of rawPayload.warnings) {
@@ -226,7 +219,7 @@ export function normalizeExtractionPayload(
   }
 
   const { citations, invalidCount, outOfRangeCount, unverifiedPageCount } = sanitizeCitations(
-    rawPayload.citations,
+    mergeCitationInputs(rawPayload.citations, unresolvedCitationsFromDraft(studyDraft)),
     sourcePageCount,
     sourceKind
   );
@@ -294,10 +287,18 @@ export function normalizeExtractionPayload(
     );
   }
 
+  const { validStudy, validationErrors } = applyPopulationExtractionNormalization(
+    studyDraft,
+    parsed,
+    citations,
+    uncertainFields,
+    warnings
+  );
+
   return {
     studyDraft,
-    validStudy: parsed.ok === true ? parsed.study : null,
-    validationErrors: parsed.ok === true ? [] : parsed.errors,
+    validStudy,
+    validationErrors,
     citations,
     uncertainFields,
     warnings,
