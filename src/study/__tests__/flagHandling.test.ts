@@ -210,13 +210,40 @@ describe("flagHandling", () => {
         editedAndAdded
       )
     ).toBe(true);
-    const swappedSlot = {
+    const originalRemoved = {
+      visits: [
+        {
+          id: "W1D1",
+          collections: [{ tubeCode: "SST-5ML", stabilityHours: 168 }],
+        },
+      ],
+    };
+    expect(
+      isFlagCorrected(
+        "visits[0].collections[0].stabilityHours",
+        ["visits[0].collections[0].stabilityHours"],
+        original,
+        originalRemoved
+      )
+    ).toBe(false);
+  });
+
+  it("still corrects a collection edit after adding another collection with the same tube", () => {
+    const original = {
+      visits: [
+        {
+          id: "W1D1",
+          collections: [{ tubeCode: "EDTA-6ML", stabilityHours: 48 }],
+        },
+      ],
+    };
+    const addedThenEdited = {
       visits: [
         {
           id: "W1D1",
           collections: [
-            { tubeCode: "RNA-4ML", stabilityHours: 24 },
-            { tubeCode: "SST-5ML", stabilityHours: 168 },
+            { tubeCode: "EDTA-6ML", stabilityHours: 72 },
+            { tubeCode: "EDTA-6ML", stabilityHours: 48 },
           ],
         },
       ],
@@ -226,7 +253,42 @@ describe("flagHandling", () => {
         "visits[0].collections[0].stabilityHours",
         ["visits[0].collections[0].stabilityHours"],
         original,
-        swappedSlot
+        addedThenEdited
+      )
+    ).toBe(true);
+  });
+
+  it("corrects a collection tubeCode edit at the same index", () => {
+    const original = {
+      visits: [
+        {
+          id: "W1D1",
+          collections: [{ tubeCode: "EDTA-6ML", stabilityHours: 48 }],
+        },
+      ],
+    };
+    const retargeted = {
+      visits: [
+        {
+          id: "W1D1",
+          collections: [{ tubeCode: "SST-5ML", stabilityHours: 48 }],
+        },
+      ],
+    };
+    expect(
+      isFlagCorrected(
+        "visits[0].collections[0].tubeCode",
+        ["visits[0].collections[0].tubeCode"],
+        original,
+        retargeted
+      )
+    ).toBe(true);
+    expect(
+      isFlagCorrected(
+        "visits[0].collections[0].stabilityHours",
+        ["visits[0].collections[0].tubeCode"],
+        original,
+        retargeted
       )
     ).toBe(false);
   });

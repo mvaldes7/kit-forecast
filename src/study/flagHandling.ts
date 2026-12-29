@@ -62,21 +62,12 @@ function jsonEqual(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-function uniqueByStringField(
-  arr: readonly unknown[],
-  field: string,
-  value: string
-): unknown | undefined {
-  const matches = arr.filter((item) => isRecord(item) && item[field] === value);
-  return matches.length === 1 ? matches[0] : undefined;
-}
-
 /**
- * Find the current item that corresponds to `origArr[index]`:
- * visit/aliquot by `id`, tube type by `code`, collection by unique `tubeCode`.
- * If the identity field was renamed, fall back to the same index when the
- * array was not spliced. Collections with duplicate tube codes also require
- * unchanged length and the same tubeCode at that index.
+ * Find the current item that corresponds to `origArr[index]`.
+ * Visits/aliquots/tube types match by `id`/`code`, then same index when
+ * length is unchanged (in-place rename). Collections stay on the original
+ * slot: same index if the array was not spliced (including a tubeCode edit),
+ * or same index still holding the original tubeCode after an add.
  */
 function matchArrayItem(
   arrayKey: string,
@@ -98,32 +89,22 @@ function matchArrayItem(
     return null;
   }
 
+  const curItem = curArr[index];
+  if (curItem === undefined) return null;
+  if (origArr.length === curArr.length) {
+    return { orig: origItem, cur: curItem };
+  }
   if (
     arrayKey === "collections" &&
     isRecord(origItem) &&
+    isRecord(curItem) &&
     typeof origItem.tubeCode === "string" &&
-    origItem.tubeCode
+    origItem.tubeCode &&
+    curItem.tubeCode === origItem.tubeCode
   ) {
-    const origUnique = uniqueByStringField(origArr, "tubeCode", origItem.tubeCode);
-    const curUnique = uniqueByStringField(curArr, "tubeCode", origItem.tubeCode);
-    if (origUnique !== undefined && curUnique !== undefined) {
-      return { orig: origItem, cur: curUnique };
-    }
-    const curItem = curArr[index];
-    if (
-      origArr.length === curArr.length &&
-      isRecord(curItem) &&
-      curItem.tubeCode === origItem.tubeCode
-    ) {
-      return { orig: origItem, cur: curItem };
-    }
-    return null;
+    return { orig: origItem, cur: curItem };
   }
-
-  if (origArr.length !== curArr.length) return null;
-  const curItem = curArr[index];
-  if (curItem === undefined) return null;
-  return { orig: origItem, cur: curItem };
+  return null;
 }
 
 /**
@@ -197,8 +178,8 @@ function originalValueForFlagPath(
  * on the same entity, including filling in a previously missing leaf or clearing
  * an optional one. Bare array-slot diffs such as `visits[2]` from an
  * add/remove/reorder do not count. When original and current drafts are
- * provided, matching is by visit/aliquot `id`, tube `code`, or unique collection
- * `tubeCode` so a splice cannot mark a later index's leaf as corrected.
+ * provided, matching is by visit/aliquot `id`, tube `code`, or the original
+ * collection slot so a splice cannot mark a later index's leaf as corrected.
  */
 export function isFlagCorrected(
   flagPath: string,
