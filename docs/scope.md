@@ -105,7 +105,7 @@ Both groups look at the same study plan from different ends of the sample journe
 - Import a lab manual, protocol or other study document that outlines the sample routing plan.
 - AI extracts visits, tube codes, storage conditions, stability windows and routes into the shared `schemaVersion: 1` study file format.
 - **Two-stage user flow:** the first screen accepts the lab manual upload and enrollment specs, and a submit button opens the second screen (the simulator), where enrollment controls remain available for adjustments.
-- The user reviews and corrects the extracted data before running the simulation.
+- The user reviews and corrects the extracted data before running the simulation. Flagged missing or uncertain fields can be accepted as extracted or corrected in the visit, tube-type, or JSON editors. Extracted visits (day offset, tubes, storage, stability, routing) can be edited when extraction was wrong; edits still pass `parseStudy`.
 - Extracted values cite the source pages they came from.
 
 ### 7.2 Proposed future ideas (not yet decided)

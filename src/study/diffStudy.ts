@@ -1,3 +1,5 @@
+import { normalizeStudyPath } from "./flagHandling.js";
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -50,12 +52,15 @@ export function diffStudyValues(original: unknown, current: unknown): string[] {
  */
 export function isPathEdited(targetPath: string, editedPaths: readonly string[]): boolean {
   if (!targetPath || editedPaths.length === 0) return false;
-  return editedPaths.some(
-    (p) =>
-      p === targetPath ||
-      p.startsWith(`${targetPath}.`) ||
-      p.startsWith(`${targetPath}[`) ||
-      targetPath.startsWith(`${p}.`) ||
-      targetPath.startsWith(`${p}[`)
-  );
+  const target = normalizeStudyPath(targetPath);
+  return editedPaths.some((raw) => {
+    const path = normalizeStudyPath(raw);
+    return (
+      path === target ||
+      path.startsWith(`${target}.`) ||
+      path.startsWith(`${target}[`) ||
+      target.startsWith(`${path}.`) ||
+      target.startsWith(`${path}[`)
+    );
+  });
 }

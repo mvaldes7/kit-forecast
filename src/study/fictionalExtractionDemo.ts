@@ -210,6 +210,13 @@ export function buildMockLabManualExtraction(
           "Page 4 lists a screening window of Day −14 to Day −7; midpoint Day −10 was selected.",
         suggestedAction: "Confirm Day −10 or adjust to the site's typical screening offset.",
       },
+      {
+        path: "study.tubeTypes",
+        severity: "uncertain",
+        reason:
+          "EDTA-6ML stability is listed as 48 h on p. 6 and 72 h in Appendix B; 48 h was selected.",
+        suggestedAction: "Confirm the EDTA stability window or edit the tube type hours below.",
+      },
     ],
     warnings: [
       "Demo mode: generated from a bundled fictional HELIOS-204 lab manual response (no external Gemini API call was made).",

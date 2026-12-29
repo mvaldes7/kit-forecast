@@ -949,6 +949,12 @@ body {
   color: var(--loss);
 }
 
+.status-ok {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+}
+
 .inspector-detail {
   background: var(--bg-page);
   border-radius: var(--radius-inner);
@@ -1562,6 +1568,29 @@ body {
   color: var(--loss);
 }
 
+.flag-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.flag-card.is-accepted {
+  background: var(--bg-subtle);
+  border-color: var(--border-strong);
+}
+
+.flag-card.is-corrected {
+  background: var(--bg-usable);
+  border-color: rgba(15, 118, 110, 0.28);
+}
+
+.flag-card.is-accepted .flag-action,
+.flag-card.is-corrected .flag-action {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
 .citation-card {
   background: var(--bg-page);
   border: 1px solid var(--border-subtle);
@@ -1787,6 +1816,104 @@ body {
   background: rgba(15, 118, 110, 0.14);
   color: #0f766e;
   vertical-align: middle;
+}
+
+#review-visits,
+#review-tube-types,
+#review-json-textarea,
+.visit-editor-card,
+.tube-editor-card {
+  scroll-margin-top: 16px;
+}
+
+.plan-editor .select-input,
+.plan-editor .text-input,
+.plan-editor .number-input {
+  width: 100%;
+}
+
+.tube-editor-list,
+.visit-editor-list,
+.collection-editor-list,
+.aliquot-editor-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.tube-editor-card,
+.visit-editor-card,
+.collection-editor-card,
+.aliquot-editor-card {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-inner);
+  background: var(--bg-page);
+}
+
+.visit-editor-card,
+.tube-editor-card {
+  background: var(--bg-subtle);
+}
+
+.collection-editor-card,
+.aliquot-editor-card {
+  background: var(--bg-surface);
+}
+
+.visit-editor-card.is-highlighted,
+.tube-editor-card.is-highlighted {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(0, 114, 178, 0.18);
+}
+
+.visit-editor-top,
+.collection-editor-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.visit-editor-title,
+.collection-editor-title,
+.collection-editor-heading {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 700;
+  text-wrap: balance;
+}
+
+.visit-editor-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 10px 12px;
+  align-items: start;
+}
+
+.confirm-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.86rem;
+}
+
+.aliquot-block {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.approve-ack-box .btn {
+  align-self: flex-start;
 }
 
 /* Tube-code loss overrides */

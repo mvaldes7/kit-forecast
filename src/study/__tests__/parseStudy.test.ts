@@ -168,6 +168,7 @@ describe("diffStudyValues semantic diff", () => {
     const edited = diffStudyValues(a, b);
     expect(edited).toEqual(["title", "visits[0].dayOffset"]);
     expect(isPathEdited("visits[0]", edited)).toBe(true);
+    expect(isPathEdited("study.visits", edited)).toBe(true);
     expect(isPathEdited("visits[1]", edited)).toBe(false);
   });
 });
