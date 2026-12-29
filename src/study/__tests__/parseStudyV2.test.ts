@@ -7,6 +7,7 @@ import {
   parseStudyJsonText,
   RUNTIME_V1_ONLY_MESSAGE,
 } from "../parseStudy";
+import { detectUnresolvedPredicatesFromDraft } from "../parseStudyV2";
 
 function sharedEnvelope(): Record<string, unknown> {
   return {
@@ -374,5 +375,34 @@ describe("parseStudy schemaVersion 2", () => {
     if (!runtime.ok) {
       expect(runtime.errors[0]?.message).toBe(RUNTIME_V1_ONLY_MESSAGE);
     }
+  });
+
+  it("does not flag applicability ids as unknown when the arm catalog is rejected as a whole", () => {
+    const draft = validTwoArmStudy();
+    (draft.populations as { arms: unknown }).arms = [];
+    const detected = detectUnresolvedPredicatesFromDraft(draft);
+    expect(detected.some((rule) => rule.reason === "unknown_population_id")).toBe(false);
+  });
+
+  it("still flags empty includes and genuine unknown ids when the catalog parses", () => {
+    const emptyInclude = validTwoArmStudy();
+    const emptyRules = emptyInclude.scheduleRules as Array<{
+      collections: Array<Record<string, unknown>>;
+    }>;
+    emptyRules[1].collections[1].applicability = { includeArmIds: [] };
+    expect(
+      detectUnresolvedPredicatesFromDraft(emptyInclude).some((rule) => rule.reason === "empty_include")
+    ).toBe(true);
+
+    const unknown = validTwoArmStudy();
+    const unknownRules = unknown.scheduleRules as Array<{
+      collections: Array<Record<string, unknown>>;
+    }>;
+    unknownRules[1].collections[1].applicability = { includeArmIds: ["not-an-arm"] };
+    expect(
+      detectUnresolvedPredicatesFromDraft(unknown).some(
+        (rule) => rule.reason === "unknown_population_id" && rule.message.includes("not-an-arm")
+      )
+    ).toBe(true);
   });
 });

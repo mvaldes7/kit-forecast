@@ -423,4 +423,62 @@ describe("normalizeExtractionPayload population extraction (M8-3)", () => {
       )
     ).toBe(true);
   });
+
+  it("keeps a short model flag and the longer system flag on the same path", () => {
+    const study = validTwoArmStudy();
+    const rules = study.scheduleRules as Array<{ collections: Array<Record<string, unknown>> }>;
+    rules[1].collections[1].applicability = { includeArmIds: [] };
+    const result = normalizeExtractionPayload(
+      twoArmPayload(study, {
+        uncertainFields: [
+          {
+            path: "scheduleRules[1].collections[1].applicability",
+            severity: "uncertain",
+            reason: "Empty include",
+            suggestedAction: "Check the list.",
+          },
+        ],
+      }),
+      "nova.pdf",
+      false,
+      20
+    );
+    const pathFlags = result.uncertainFields.filter(
+      (f) => f.path === "scheduleRules[1].collections[1].applicability"
+    );
+    expect(pathFlags.some((f) => f.reason === "Empty include")).toBe(true);
+    expect(
+      pathFlags.some((f) =>
+        f.reason.includes("Empty includeArmIds or includeCohortIds is unresolved")
+      )
+    ).toBe(true);
+    expect(pathFlags.filter((f) => f.severity === "uncertain")).toHaveLength(2);
+  });
+
+  it("does not treat defined applicability ids as unknown when the arm catalog is rejected", () => {
+    const study = validTwoArmStudy();
+    (study.populations as { arms: unknown }).arms = [];
+    const result = normalizeExtractionPayload(twoArmPayload(study), "nova.pdf", false, 20);
+    expect(result.validationErrors.some((e) => e.path === "populations.arms")).toBe(true);
+    expect(
+      result.uncertainFields.some(
+        (f) => f.reason.includes("Unknown arm id") || f.reason.includes("unknown_population_id")
+      )
+    ).toBe(false);
+  });
+
+  it("does not treat defined applicability ids as unknown when the cohort catalog is rejected", () => {
+    const study = validTwoArmStudy();
+    (study.populations as { cohorts: unknown }).cohorts = "not-an-array";
+    const rules = study.scheduleRules as Array<{ collections: Array<Record<string, unknown>> }>;
+    rules[1].collections[1].applicability = { includeCohortIds: ["expansion"] };
+    const result = normalizeExtractionPayload(twoArmPayload(study), "nova.pdf", false, 20);
+    expect(result.validationErrors.some((e) => e.path === "populations.cohorts")).toBe(true);
+    expect(
+      result.uncertainFields.some(
+        (f) =>
+          f.reason.includes("Unknown cohort id") || f.reason.includes('Unknown arm id "expansion"')
+      )
+    ).toBe(false);
+  });
 });

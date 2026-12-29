@@ -829,11 +829,17 @@ function nestedCohortArmConflicts(
 
 function detectUnresolvedPredicates(
   populations: PopulationCatalog,
-  scheduleRules: ScheduleRule[]
+  scheduleRules: ScheduleRule[],
+  options: { checkUnknownArmIds: boolean; checkUnknownCohortIds: boolean } = {
+    checkUnknownArmIds: true,
+    checkUnknownCohortIds: true,
+  }
 ): UnresolvedRule[] {
   const detected: UnresolvedRule[] = [];
-  const armIds = new Set(populations.arms.map((arm) => arm.id));
-  const cohortIds = new Set(populations.cohorts.map((cohort) => cohort.id));
+  const armIds = new Set(populations.arms.map((arm) => arm.id).filter((id) => id.length > 0));
+  const cohortIds = new Set(
+    populations.cohorts.map((cohort) => cohort.id).filter((id) => id.length > 0)
+  );
   const cohortById = new Map(populations.cohorts.map((cohort) => [cohort.id, cohort]));
   const memberships: PopulationMembership[] = populations.allocations.map((row) =>
     row.cohortId !== undefined ? { armId: row.armId, cohortId: row.cohortId } : { armId: row.armId }
@@ -867,20 +873,24 @@ function detectUnresolvedPredicates(
     for (const message of nestedCohortArmConflicts(applicability, cohortById)) {
       push(ruleId, "conflicting_statements", message);
     }
-    for (const id of [
-      ...(applicability.includeArmIds ?? []),
-      ...(applicability.excludeArmIds ?? []),
-    ]) {
-      if (!armIds.has(id)) {
-        push(ruleId, "unknown_population_id", `Unknown arm id "${id}" in applicability.`);
+    if (options.checkUnknownArmIds) {
+      for (const id of [
+        ...(applicability.includeArmIds ?? []),
+        ...(applicability.excludeArmIds ?? []),
+      ]) {
+        if (!armIds.has(id)) {
+          push(ruleId, "unknown_population_id", `Unknown arm id "${id}" in applicability.`);
+        }
       }
     }
-    for (const id of [
-      ...(applicability.includeCohortIds ?? []),
-      ...(applicability.excludeCohortIds ?? []),
-    ]) {
-      if (!cohortIds.has(id)) {
-        push(ruleId, "unknown_population_id", `Unknown cohort id "${id}" in applicability.`);
+    if (options.checkUnknownCohortIds) {
+      for (const id of [
+        ...(applicability.includeCohortIds ?? []),
+        ...(applicability.excludeCohortIds ?? []),
+      ]) {
+        if (!cohortIds.has(id)) {
+          push(ruleId, "unknown_population_id", `Unknown cohort id "${id}" in applicability.`);
+        }
       }
     }
   };
@@ -961,7 +971,16 @@ export function detectUnresolvedPredicatesFromDraft(input: unknown): UnresolvedR
     destIds,
     errors
   );
-  return detectUnresolvedPredicates(populations, scheduleRules);
+  const catalogPaths = new Set(errors.map((error) => error.path));
+  const catalogRejected = catalogPaths.has("populations");
+  return detectUnresolvedPredicates(populations, scheduleRules, {
+    checkUnknownArmIds:
+      !catalogRejected &&
+      !catalogPaths.has("populations.arms") &&
+      populations.arms.some((arm) => arm.id.length > 0),
+    checkUnknownCohortIds:
+      !catalogRejected && !catalogPaths.has("populations.cohorts"),
+  });
 }
 
 export function mergeUnresolvedRules(

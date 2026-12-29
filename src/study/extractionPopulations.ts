@@ -55,10 +55,7 @@ export function pushUniqueFlag(flags: UncertainField[], flag: UncertainField): v
   const reason = flag.reason.trim().slice(0, FLAG_REASON_MAX);
   const suggestedAction = flag.suggestedAction.trim().slice(0, FLAG_ACTION_MAX);
   const exists = flags.some(
-    (f) =>
-      f.path === flag.path &&
-      f.severity === flag.severity &&
-      (f.reason === reason || f.reason.startsWith(reason) || reason.startsWith(f.reason))
+    (f) => f.path === flag.path && f.severity === flag.severity && f.reason === reason
   );
   if (!exists) {
     flags.push({
