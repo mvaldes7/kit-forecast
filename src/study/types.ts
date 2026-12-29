@@ -114,6 +114,11 @@ export interface LossAssumptions {
   tubeLossOverrides?: Record<string, TubeLossOverride>;
 }
 
+/**
+ * Runtime study plan accepted by parseStudy(). schemaVersion stays 1.
+ * Population-aware StudyPlan v2 types and v1 mapping: schemaV2.ts
+ * (docs/adrs/0001-studyplan-v2-populations.md). Authored v2 JSON is M8-2.
+ */
 export interface StudyPlan {
   schemaVersion: 1;
   studyCode: string;

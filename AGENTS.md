@@ -6,7 +6,7 @@
 
 ## Architecture
 
-- `src/study/`: versioned `schemaVersion: 1` study types, `parseStudy(unknown)` validator, `normalizeExtractionPayload()`, semantic diff helper, and bundled fictional study JSON (`fictionalStudy.json`). All study inputs (bundled, uploaded, edited in-app, and AI-extracted) must pass through `parseStudy`.
+- `src/study/`: versioned `schemaVersion: 1` study types, `parseStudy(unknown)` validator (v1 only), StudyPlan v2 population types and v1→v2 mapping in `schemaV2.ts` (M8-1; authored v2 JSON is not parsed yet), `normalizeExtractionPayload()`, semantic diff helper, and bundled fictional study JSON (`fictionalStudy.json`). All study inputs (bundled, uploaded, edited in-app, and AI-extracted) must pass through `parseStudy`.
 - `src/engine/`: pure TypeScript enrollment schedule, UTC date math, forecast aggregation, seeded PRNG, and Monte Carlo loss simulation. **No React imports** in `src/engine/` or `src/study/`.
 - `src/ui/`: React setup, Review & Correct gate, and simulator visualization/controls. Plain CSS with custom properties in `src/index.css`.
 - `api/extract-study.ts` & `server/`: single Node.js Vercel Function entrypoint and shared server modules (`extractHandler.ts`, `gemini.ts`, `docxText.ts`, `rateLimit.ts`, `usageStore.ts`). Keep relative imports in the function's import chain using explicit `.js` extensions for NodeNext ESM compatibility. `GEMINI_API_KEY` is server-side only (never prefixed with `VITE_`). Vercel typechecks this function from the root `tsconfig.json`; that file must keep `compilerOptions.module` and `strict: true`, because omitting `module` makes Vercel force `strict: false`. `npm run verify:api` repeats that Vercel-style function typecheck.
