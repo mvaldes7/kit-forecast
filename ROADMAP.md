@@ -2,7 +2,7 @@
 
 Every feature, bug fix and audit finding goes here with its status, in the same PR or before work starts, and is marked done when it ships. Source plan: `docs/scope.md`.
 
-Product name: **Kit Forecast** (repo `mvaldes7/sample-simulator`).
+Product name: **Kit Forecast** (repository: `mvaldes7/kit-forecast`; the earlier `sample-simulator` name is historical).
 
 ## Status legend
 
@@ -14,7 +14,7 @@ Items marked **Proposed** are ideas that Mike has not decided on yet.
 
 ## Current state (Dec 28, 2026)
 
-- **Repo:** private, unlicensed `mvaldes7/sample-simulator`.
+- **Repo:** private, unlicensed `mvaldes7/kit-forecast`.
 - **Merged builds on `main`:**
   - PR #1 (Kit Forecast v1 simulator): `d62d6d0bd8843e0d6efd1f6b67c4f071103d8caf`
   - PR #2 (two-stage AI lab manual PDF import & Review gate): `03f45881617287f6b9c3f78f1d0542f28f7ed7c3`
@@ -126,3 +126,60 @@ Items marked **Proposed** are ideas that Mike has not decided on yet.
 | OQ-3 | Default loss probabilities for the fictional study, presented as fictional assumptions | Planned |
 | OQ-4 | Which proposed future ideas (M7) to take on, and in what order | Planned |
 | OQ-5 | For AI import later: which free model or service to use, and how uploaded documents are handled without sending confidential files anywhere | Done (resolved Dec 27, 2026: Google Gemini `gemini-3.5-flash-lite`, server-side key, no storage/logging of uploads; free-tier terms mean synthetic or non-confidential documents only) |
+
+
+## M8 Multi-arm, cohort-aware projections
+
+**Goal:** Model a multi-arm / multi-cohort study in one StudyPlan and one projection without treating every visit or collection as universal. This is a proposed product initiative, not implemented functionality. Detailed acceptance criteria and task breakdown: [`docs/requirements/multi-arm-cohort-forecasting.md`](docs/requirements/multi-arm-cohort-forecasting.md).
+
+**Modeling principles**
+- A participant belongs to one mutually exclusive treatment arm at a time and may also belong to one or more explicitly modeled cohort/stratum dimensions. Do not assume "arm", "cohort", "dose level", "randomization group", and "study phase" are interchangeable.
+- Enrollment is allocated to explicit populations/arms. Shared visits and collections are counted once per eligible participant; arm-specific rules are counted only for eligible participants.
+- Applicability is explicit and reviewable. Unknown, overlapping, contradictory, or unsupported conditions block a trusted projection rather than silently defaulting to all participants.
+- One combined projection is the sum of participant-level outcomes across arms for additive quantities (e.g. tubes, aliquots, shipments). Never sum arm-level P10/P50/P90 values; compute aggregate percentiles from each simulation iteration's combined result.
+- Preserve the current tube-to-aliquot lineage and shipment-level correlation when adding arm/cohort dimensions. Arm labels must not create duplicate physical samples.
+- Keep schema migration and legacy schemaVersion 1 behavior backward-compatible; do not silently reinterpret existing single-arm studies.
+
+| ID | Task | Output | Status |
+|---|---|---|---|
+| M8-1 | Define population taxonomy and StudyPlan v2 schema: arms, cohorts/strata, participant allocation, rule applicability, shared rules, and stable rule IDs; document migration from v1 | Schema ADR + types | Planned |
+| M8-2 | Add parser validation and deterministic v1-to-v2 normalization; validate unique IDs, population references, mutually exclusive allocation totals, and unsupported/ambiguous predicates | Parser + tests | Planned |
+| M8-3 | Extend extraction prompt/output normalization to extract arms, cohorts, allocation/enrollment assumptions, schedule branches, and applicability evidence with source citations | Extraction | Planned |
+| M8-4 | Extend Review & Correct UI to edit populations and rule applicability; show source citations, unresolved conditions, overlap/gap warnings, and an explicit approval gate | Review UX | Planned |
+| M8-5 | Implement population-aware enrollment and visit generation, including shared plus arm/cohort-specific collections and arm-specific dropout/screening assumptions where supplied | Forecast engine | Planned |
+| M8-6 | Extend seeded Monte Carlo to retain population labels through tube, aliquot, shipment, loss, and destination receipt; aggregate iteration-level outcomes correctly | Simulation | Planned |
+| M8-7 | Add combined, arm, cohort, and arm-by-cohort forecast selectors; stacked weekly demand, arm overlays, and tabular accessible equivalents | Forecast UI | Planned |
+| M8-8 | Add population-aware sample-flow view with shared upstream collection nodes and downstream arm/rule-specific branches; preserve physical lineage and prevent duplicated shared flows | Flow visualization | Planned |
+| M8-9 | Build synthetic multi-arm regression fixtures (including shared visits, unequal allocation, arm-specific PK, cohort-only collections, screen failures, dropouts, splits, and conflicting rules) and compare v1 outputs for no-regression | QA / fixtures | Planned |
+| M8-10 | Document limitations, migration, population semantics, forecast aggregation, and synthetic-only validation boundary | Docs | Planned |
+
+**M8 delivery gates:** M8-1 and M8-2 before extraction or UI implementation; M8-3 and M8-4 before trusting imported multi-arm plans; M8-5 and M8-6 before publishing multi-arm numbers; M8-7 and M8-8 before calling the workflow complete. Do not mark M8 complete while unresolved applicability can be silently included in totals.
+
+## M9 Scenario planning and operational sensitivity (proposed)
+
+| ID | Task | Output | Status |
+|---|---|---|---|
+| M9-1 | Define immutable baseline plus named scenario overrides for enrollment pace, arm allocation, site activation, dropout, and loss assumptions | Scenario model | Proposed |
+| M9-2 | Compare scenarios using identical seeds where appropriate and show absolute/relative demand and usable-yield deltas | Comparison view | Proposed |
+| M9-3 | Add sensitivity ranking for the assumptions that most affect tube demand, destination receipts, and capacity | Sensitivity analysis | Proposed |
+| M9-4 | Add optional protocol-permitted recollection rules with explicit eligibility, delay, and repeat limits; never assume every lost sample can be redrawn | Simulation | Proposed |
+
+## M10 Operational planning and integrations (proposed; after core forecast correctness)
+
+| ID | Task | Output | Status |
+|---|---|---|---|
+| M10-1 | Capacity planning by destination: weekly receipt volume, processing workload, freezer/storage demand, and configurable capacity thresholds | Capacity view | Proposed |
+| M10-2 | Kit and consumables planning: derive tube/kit/reagent order quantities from forecast demand plus an explicitly editable buffer | Supply planning | Proposed |
+| M10-3 | Stability and shipment feasibility checks: flag projected handling paths that exceed study windows and show which assumption drives the risk | Feasibility checks | Proposed |
+| M10-4 | Export a reproducible forecast package (CSV plus assumptions, run seed, schema version, source/rule references, and generation timestamp) | Export | Proposed |
+| M10-5 | Import actual enrollment and shipment/receipt aggregates for forecast-vs-actual tracking, only after privacy, provenance, and access controls are designed | Actuals integration | Proposed |
+| M10-6 | Evaluate CTMS/EDC/LIMS integrations and a documented API based on a specific user workflow and data contract; no integration before core identifiers and semantics stabilize | Integration discovery | Proposed |
+
+## M11 Trust, provenance, and product hardening (proposed)
+
+| ID | Task | Output | Status |
+|---|---|---|---|
+| M11-1 | Preserve field-level provenance for manual edits, extracted rules, source document version/page, reviewer decision, and unresolved conflicts | Provenance model | Proposed |
+| M11-2 | Add reproducible run manifests and compare outputs across code/schema versions | Run manifest | Proposed |
+| M11-3 | Add automated model invariants: conservation of tubes/aliquots, no duplicate shared collections, population totals reconcile, and shipment-loss correlation is retained | Validation suite | Proposed |
+| M11-4 | Define security, retention, access, audit, and validation requirements before any real/confidential study data or regulated-use claims | Readiness assessment | Proposed |
