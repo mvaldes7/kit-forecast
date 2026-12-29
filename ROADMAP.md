@@ -115,6 +115,7 @@ Items marked **Proposed** are ideas that Mike has not decided on yet.
 | M7-7 | Handle extraction flags and manually edit extracted visits on the Review & Correct screen. Each flag can be accepted as extracted, undone, or jumped to the matching visit, tube-type, or JSON editor. Visit rows (id, name, day offset, screening, tubes/count, storage/stability, routing and aliquots) and tube types are editable; all edits still pass `parseStudy`. | Feature | Done |
 | M7-8 | Keep Review flag matching from marking a flag Corrected when a flagged visit, aliquot, or tube type is removed and a different entity occupies the same index after an add that restores array length. Identity-keyed same-index fallback only applies when the slot still looks like a rename (other fields unchanged except identity and the flagged field). REV-076 follow-up from PR #18. | Bug | Done |
 | M7-9 | Dark clinical header band so the top of setup, review, and simulator separates from the gray page. Full-bleed `#0f172a` header with white title, muted subtitle, flask mark on a pale chip, and the planning notice overlapping the band. | UI | Done |
+| M7-10 | Keep expanded time-lapse full-bleed on wide screens, align the dark header with the 1440px content column, and share side safe-area insets across the header, planning notice, and page columns. | Bug | Done |
 
 ## Open questions for Mike (from `docs/scope.md` section 9)
 

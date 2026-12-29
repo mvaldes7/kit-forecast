@@ -115,16 +115,19 @@ body {
 .app-shell > .workspace-layout {
   max-width: 1440px;
   margin: 0 auto;
-  padding: 0 20px;
+  padding:
+    0
+    max(20px, env(safe-area-inset-right, 0px))
+    0
+    max(20px, env(safe-area-inset-left, 0px));
 }
 
 .app-header {
   margin: 0;
   padding:
     max(20px, env(safe-area-inset-top, 0px))
-    max(20px, env(safe-area-inset-right, 0px))
-    46px
-    max(20px, env(safe-area-inset-left, 0px));
+    0
+    46px;
   background: var(--text-primary);
   color: #ffffff;
 }
@@ -132,6 +135,11 @@ body {
 .app-header-inner {
   max-width: 1440px;
   margin: 0 auto;
+  padding:
+    0
+    max(20px, env(safe-area-inset-right, 0px))
+    0
+    max(20px, env(safe-area-inset-left, 0px));
 }
 
 .app-header :focus-visible {
@@ -192,7 +200,11 @@ body {
   z-index: 1;
   max-width: 1440px;
   margin: -28px auto 18px;
-  padding: 0 20px;
+  padding:
+    0
+    max(20px, env(safe-area-inset-right, 0px))
+    0
+    max(20px, env(safe-area-inset-left, 0px));
 }
 
 .planning-notice {
@@ -702,12 +714,28 @@ body {
   flex-shrink: 0;
 }
 
+.app-shell.is-time-lapse-expanded .app-header-inner {
+  max-width: none;
+  padding:
+    0
+    max(16px, env(safe-area-inset-right, 0px))
+    0
+    max(16px, env(safe-area-inset-left, 0px));
+}
+
 .app-shell.is-time-lapse-expanded .planning-notice-wrap {
   display: none;
 }
 
 .app-shell.is-time-lapse-expanded > .workspace-layout {
-  padding: 0 16px;
+  max-width: none;
+  width: 100%;
+  margin: 0;
+  padding:
+    0
+    max(16px, env(safe-area-inset-right, 0px))
+    0
+    max(16px, env(safe-area-inset-left, 0px));
 }
 
 .app-shell.is-time-lapse-expanded .workspace-layout {
@@ -1391,28 +1419,48 @@ body {
 
   .app-shell > main,
   .app-shell > .workspace-layout {
-    padding: 0 12px;
+    padding:
+      0
+      max(12px, env(safe-area-inset-right, 0px))
+      0
+      max(12px, env(safe-area-inset-left, 0px));
   }
 
   .app-header {
     padding:
       max(16px, env(safe-area-inset-top, 0px))
+      0
+      40px;
+  }
+
+  .app-header-inner {
+    padding:
+      0
       max(12px, env(safe-area-inset-right, 0px))
-      40px
+      0
       max(12px, env(safe-area-inset-left, 0px));
   }
 
   .planning-notice-wrap {
     margin-bottom: 16px;
-    padding: 0 12px;
+    padding:
+      0
+      max(12px, env(safe-area-inset-right, 0px))
+      0
+      max(12px, env(safe-area-inset-left, 0px));
   }
 
   .app-shell.is-time-lapse-expanded {
     padding: 0 0 12px;
   }
 
+  .app-shell.is-time-lapse-expanded .app-header-inner,
   .app-shell.is-time-lapse-expanded > .workspace-layout {
-    padding: 0 10px;
+    padding:
+      0
+      max(10px, env(safe-area-inset-right, 0px))
+      0
+      max(10px, env(safe-area-inset-left, 0px));
   }
 
   .playback-expand-btn {
