@@ -1,8 +1,8 @@
 # Kit Forecast: scope
 
-Prepared Dec 27, 2026 (America/Los_Angeles) for the private repo `mvaldes7/sample-simulator`. Repo path: `docs/scope.md`. The working roadmap is `ROADMAP.md` at the repo root.
+Prepared Dec 27, 2026 (America/Los_Angeles) for the private repo `mvaldes7/kit-forecast`. Repo path: `docs/scope.md`. The working roadmap is `ROADMAP.md` at the repo root.
 
-Product name: **Kit Forecast** (chosen by Mike Dec 27, 2026; repository name remains `mvaldes7/sample-simulator` for now).
+Product name: **Kit Forecast** (chosen by Mike Dec 27, 2026; repository name is `mvaldes7/kit-forecast`).
 
 ## 1. Summary
 
@@ -154,3 +154,53 @@ These are proposals only and need Mike's decision before any work starts:
 - **Persistent store:** **Neon Postgres (separate Neon Free project in existing Neon organization `org-empty-scene-82014673`, never Family To-Do's DB)** accessed over HTTPS via `@neondatabase/serverless` with a 12-second timeout for Neon cold-wake headroom. Migration `db/migrations/202612270001_extract_usage_limits.sql` (applied once on Dec 27, 2026 at 6:02 PM PT to `spring-math-43929687`; do not edit or rerun) creates a least-privilege SQL role (`kit_forecast_extract`, created via SQL rather than Neon Console/CLI so it is not silently added to `neon_superuser`, with no password in the migration) granted `EXECUTE` only on two `SECURITY DEFINER` RPCs (`extract_usage_reserve`, `extract_usage_set_billing_paused`) sharing one consistent `pg_advisory_xact_lock`. Daily counter rows older than 48 hours are deleted inside `extract_usage_reserve` on the next extraction request (old rows remain while the app is idle).
 - **Daily caps (`America/Los_Angeles`):** **100** global Gemini calls/day and **15** calls/day per IP (IPs are hashed per day with SHA-256 and a strongly recommended random secret `USAGE_IP_HASH_SALT` so raw IPs are never stored and IPv4 addresses cannot be recovered from hashes). Usage is reserved before calling Gemini and never refunded on failure, so failed Gemini calls still count. If `KIT_FORECAST_DB_URL` is unconfigured or Neon is unavailable, `/api/extract-study` fails closed (`503`) without calling Gemini.
 - **Output cap, paid-tier pause, and kill switch:** Always use a `GEMINI_API_KEY` from a project without billing enabled. Gemini requests set `maxOutputTokens: 8192` and return `422` on `MAX_TOKENS` truncation. Billing/paid-tier signals pause extraction persistently in `public.extract_billing_pause` with retries/logging and automatic resume once the owner deletes row `id = 1` (no retries or paid-model fallback; free-tier `429` / `RESOURCE_EXHAUSTED` quota responses do not trip the pause). `EXTRACTION_DISABLED=true` disables extraction on the server (requires a redeploy on Vercel; for an immediate no-redeploy pause across live instances, insert row `id = 1` into `public.extract_billing_pause` as owner). Existing 5-per-15-minute burst limit and 4 MB upload cap remain enforced, and user-facing errors point to the fictional demo or study JSON upload.
+
+
+## 10. Multi-arm and multi-cohort projection requirements (proposed)
+
+The current schemaVersion 1 model is a **single-population schedule**: `StudyPlan` has one `defaultEnrollment`, a flat `visits[]`, and no arm/cohort entities or applicability predicates. The current simulator therefore must not be described as supporting multi-arm projections. A manual that contains arm-specific or cohort-specific schedules must be flagged for review and cannot be represented faithfully by flattening those rules into universal visits.
+
+The proposed next major capability is one study plan and one simulation containing multiple participant populations, with both population-specific and combined outputs. The detailed implementation requirements, acceptance criteria, data-model proposal, and test plan are maintained in [`docs/requirements/multi-arm-cohort-forecasting.md`](requirements/multi-arm-cohort-forecasting.md).
+
+### 10.1 Population semantics
+
+- Distinguish treatment arms from cohorts, dose levels, strata, phases, and expansion groups. The model must name each dimension explicitly; a "cohort" is not automatically a mutually exclusive arm.
+- Support a participant allocation model that can express mutually exclusive arms and, where needed, additional cohort/stratum membership without double-counting people.
+- Represent shared schedule rules once and arm-/cohort-specific rules with explicit applicability. Applicability must be machine-checkable only for supported predicates; unsupported free-text conditions remain unresolved review items.
+- Support arm-specific enrollment counts or allocation proportions, site activation/enrollment pacing, screening failure, and dropout only where the protocol or user supplies those assumptions. Never infer equal allocation or equal rates silently.
+- Preserve rule identity and source citations through extraction, review, simulation, and visualization.
+
+### 10.2 Combined projection semantics
+
+- Generate participant visit events from the participant's assigned population and applicable schedule rules.
+- A shared collection for an eligible participant is generated once, even if it is referenced by multiple arms.
+- Arm-specific collections are generated only for eligible participants. Conditional collections with event-triggered or uncertain eligibility must be explicitly modeled as scenarios/probabilities or remain excluded pending review.
+- Combined weekly totals are computed from all simulated participant-level events. For stochastic metrics, aggregate each simulation iteration first and then calculate P10/P50/P90; do not add per-arm percentile values.
+- Keep arm/cohort labels on every generated tube, aliquot, shipment, loss, and receipt record while preserving physical sample lineage and shipment-level correlated loss.
+
+### 10.3 Visualization requirements
+
+- Default executive view: combined weekly demand, with a stacked series by arm and a visible total. Provide a toggle between stacked bars (composition), total line (overall demand), and arm overlays (compare timing and magnitude).
+- Population comparison view: small multiples or aligned lines by arm/cohort, sharing the same date and quantity axes. Include an "All populations" view and filters for arm, cohort, site, tube code, and destination.
+- Schedule view: swimlanes by arm/cohort showing shared visits as common rows and conditional visits as clearly labeled branches.
+- Flow view: shared collection nodes appear once and branch into downstream aliquots/destinations; arm-specific branches carry labels. Flow widths represent counts/volume, with an accessible table alternative.
+- Every chart states whether it displays planned collections, expected usable receipts, or simulated percentile values. Filters must not change the underlying study definition.
+
+### 10.4 Additional product opportunities (proposed)
+
+Prioritize forecast correctness before breadth:
+1. Scenario comparison and sensitivity analysis (enrollment pace, site activation, allocation, dropout, loss assumptions).
+2. Destination capacity planning (weekly workload, storage/freezer demand, configurable thresholds).
+3. Kit and consumables planning (order quantities and editable safety buffer).
+4. Protocol-aware stability/shipment feasibility checks and risk explanations.
+5. Reproducible export package (CSV plus run manifest, assumptions, seed, schema version, citations).
+6. Forecast-versus-actual tracking from carefully scoped aggregate operational data.
+7. CTMS/EDC/LIMS integrations only after a concrete workflow, stable identifiers, and privacy/security design.
+8. Stronger provenance and audit history for extracted rules, manual edits, reviewer decisions, and run configuration.
+
+### 10.5 Guardrails
+
+- Preserve schemaVersion 1 behavior and existing AURORA-301 outputs with regression tests.
+- Do not silently flatten conditional rules, assume equal randomization, infer sample recollection eligibility, or sum percentiles.
+- Unknown applicability, contradictory protocol statements, missing allocation, and overlapping population definitions must be surfaced in Review & Correct. A projection must display unresolved-rule warnings and clearly state what is excluded.
+- The product remains a planning/simulation tool, not a validated clinical system. Do not add real patient data, confidential documents, regulated-use claims, or integrations without a separate approved security/privacy scope.
