@@ -46,7 +46,8 @@ const VISIT_KEYS = new Set(["id", "name", "dayOffset", "isScreening", "collectio
  * and AI lab-manual extraction.
  *
  * schemaVersion 1 returns StudyPlan. schemaVersion 2 returns StudyPlanV2.
- * Runtime forecast / review / extraction still require v1 via asStudyPlanV1().
+ * Runtime forecast and Review still require v1 via asStudyPlanV1().
+ * Extraction (M8-3) accepts v2 drafts and keeps them in studyDraft.
  */
 export function parseStudy(input: unknown): ParseStudyResult {
   if (!isRecord(input)) {
@@ -238,9 +239,10 @@ export function parseStudyJsonText(rawText: string): ParseStudyResult {
 }
 
 /**
- * Runtime consumers (forecast, Review gate, extraction, JSON upload into the
- * simulator) still require schemaVersion 1. Valid v2 JSON is reported as a
- * field-path error instead of being loaded into the v1 engine.
+ * Runtime consumers (forecast, Review gate, JSON upload into the simulator)
+ * still require schemaVersion 1. Valid v2 JSON is reported as a field-path
+ * error instead of being loaded into the v1 engine. Extraction may return a
+ * v2 studyDraft; validStudy stays null until the population-aware engine.
  */
 export function asStudyPlanV1(
   result: ParseStudyResult

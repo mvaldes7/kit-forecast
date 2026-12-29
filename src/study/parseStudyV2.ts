@@ -101,7 +101,7 @@ const MAX_UNRESOLVED = 80;
 const MAX_SITE_IDS = 50;
 
 export const RUNTIME_V1_ONLY_MESSAGE =
-  "schemaVersion 2 parsed successfully, but the current simulator, review gate, and extraction flow still require schemaVersion 1.";
+  "schemaVersion 2 parsed successfully, but the current simulator and Review gate still require schemaVersion 1.";
 
 export function parseStudyV2(input: Record<string, unknown>): ParseStudyResult {
   const errors: StudyValidationError[] = [];
@@ -768,17 +768,30 @@ function parseAuthoredUnresolvedRules(
         errors.push({ path: `${p}.citation`, message: "Citation must be an object." });
       } else {
         checkUnknownKeys(item.citation, CITATION_KEYS, `${p}.citation`, errors);
+        const excerpt = readNonEmptyString(
+          item.citation,
+          "excerpt",
+          `${p}.citation.excerpt`,
+          errors,
+          400
+        );
         const page = item.citation.page;
-        if (typeof page !== "number" || !Number.isInteger(page) || page < 1) {
-          errors.push({
-            path: `${p}.citation.page`,
-            message: "Must be an integer page number >= 1.",
-          });
+        if (page !== undefined) {
+          if (typeof page !== "number" || !Number.isInteger(page) || page < 1) {
+            errors.push({
+              path: `${p}.citation.page`,
+              message: "Must be an integer page number >= 1 when provided.",
+            });
+          }
         }
-        rule.citation = {
-          page: typeof page === "number" && Number.isInteger(page) && page >= 1 ? page : 1,
-          excerpt: readNonEmptyString(item.citation, "excerpt", `${p}.citation.excerpt`, errors, 400),
-        };
+        if (excerpt) {
+          rule.citation = {
+            excerpt,
+            ...(typeof page === "number" && Number.isInteger(page) && page >= 1
+              ? { page }
+              : {}),
+          };
+        }
       }
     }
     rules.push(rule);
@@ -816,11 +829,17 @@ function nestedCohortArmConflicts(
 
 function detectUnresolvedPredicates(
   populations: PopulationCatalog,
-  scheduleRules: ScheduleRule[]
+  scheduleRules: ScheduleRule[],
+  options: { checkUnknownArmIds: boolean; checkUnknownCohortIds: boolean } = {
+    checkUnknownArmIds: true,
+    checkUnknownCohortIds: true,
+  }
 ): UnresolvedRule[] {
   const detected: UnresolvedRule[] = [];
-  const armIds = new Set(populations.arms.map((arm) => arm.id));
-  const cohortIds = new Set(populations.cohorts.map((cohort) => cohort.id));
+  const armIds = new Set(populations.arms.map((arm) => arm.id).filter((id) => id.length > 0));
+  const cohortIds = new Set(
+    populations.cohorts.map((cohort) => cohort.id).filter((id) => id.length > 0)
+  );
   const cohortById = new Map(populations.cohorts.map((cohort) => [cohort.id, cohort]));
   const memberships: PopulationMembership[] = populations.allocations.map((row) =>
     row.cohortId !== undefined ? { armId: row.armId, cohortId: row.cohortId } : { armId: row.armId }
@@ -854,20 +873,24 @@ function detectUnresolvedPredicates(
     for (const message of nestedCohortArmConflicts(applicability, cohortById)) {
       push(ruleId, "conflicting_statements", message);
     }
-    for (const id of [
-      ...(applicability.includeArmIds ?? []),
-      ...(applicability.excludeArmIds ?? []),
-    ]) {
-      if (!armIds.has(id)) {
-        push(ruleId, "unknown_population_id", `Unknown arm id "${id}" in applicability.`);
+    if (options.checkUnknownArmIds) {
+      for (const id of [
+        ...(applicability.includeArmIds ?? []),
+        ...(applicability.excludeArmIds ?? []),
+      ]) {
+        if (!armIds.has(id)) {
+          push(ruleId, "unknown_population_id", `Unknown arm id "${id}" in applicability.`);
+        }
       }
     }
-    for (const id of [
-      ...(applicability.includeCohortIds ?? []),
-      ...(applicability.excludeCohortIds ?? []),
-    ]) {
-      if (!cohortIds.has(id)) {
-        push(ruleId, "unknown_population_id", `Unknown cohort id "${id}" in applicability.`);
+    if (options.checkUnknownCohortIds) {
+      for (const id of [
+        ...(applicability.includeCohortIds ?? []),
+        ...(applicability.excludeCohortIds ?? []),
+      ]) {
+        if (!cohortIds.has(id)) {
+          push(ruleId, "unknown_population_id", `Unknown cohort id "${id}" in applicability.`);
+        }
       }
     }
   };
@@ -926,7 +949,41 @@ function detectUnresolvedPredicates(
   return detected;
 }
 
-function mergeUnresolvedRules(
+/**
+ * Best-effort predicate scan for extraction when catalog/allocation errors
+ * prevent a full v2 parse. Empty includes and similar issues are not parse
+ * failures, so they should still become review flags.
+ */
+export function detectUnresolvedPredicatesFromDraft(input: unknown): UnresolvedRule[] {
+  if (!isRecord(input) || input.schemaVersion !== 2) return [];
+  const errors: StudyValidationError[] = [];
+  const { destIds } = parseDestinations(input.destinations, errors);
+  const { tubeCodes } = parseTubeTypes(input.tubeTypes, errors);
+  const defaultEnrollment = parseDefaultEnrollment(input.defaultEnrollment, errors);
+  const { populations } = parsePopulations(
+    input.populations,
+    defaultEnrollment.subjectCount,
+    errors
+  );
+  const scheduleRules = parseScheduleRules(
+    input.scheduleRules,
+    tubeCodes,
+    destIds,
+    errors
+  );
+  const catalogPaths = new Set(errors.map((error) => error.path));
+  const catalogRejected = catalogPaths.has("populations");
+  return detectUnresolvedPredicates(populations, scheduleRules, {
+    checkUnknownArmIds:
+      !catalogRejected &&
+      !catalogPaths.has("populations.arms") &&
+      populations.arms.some((arm) => arm.id.length > 0),
+    checkUnknownCohortIds:
+      !catalogRejected && !catalogPaths.has("populations.cohorts"),
+  });
+}
+
+export function mergeUnresolvedRules(
   authored: UnresolvedRule[],
   detected: UnresolvedRule[]
 ): UnresolvedRule[] {

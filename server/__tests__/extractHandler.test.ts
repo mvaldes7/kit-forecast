@@ -82,6 +82,17 @@ describe("Gemini extraction prompt schema completeness", () => {
       "destinations",
       "tubeTypes",
       "visits",
+      "scheduleRules",
+      "populations",
+      "arms",
+      "cohorts",
+      "allocations",
+      "applicability",
+      "includeArmIds",
+      "unresolvedRules",
+      "missing_allocation",
+      "empty_include",
+      "crossover_or_adaptive",
       "defaultEnrollment",
       "defaultAssumptions",
       "dayOffset",
@@ -232,6 +243,8 @@ describe("Vercel Node.js Function /api/extract-study (fail-closed protection & o
       expect(headers["x-goog-api-key"]).toBe("test-mock-key-not-a-real-secret");
       const reqBody = JSON.parse(String(init?.body));
       expect(reqBody.systemInstruction.parts[0].text).toContain("UNTRUSTED USER DATA");
+      expect(reqBody.systemInstruction.parts[0].text).toContain("scheduleRules");
+      expect(reqBody.contents[0].parts[0].text).toContain("schemaVersion 2");
 
       const modelJson = {
         study: fictionalStudy,
