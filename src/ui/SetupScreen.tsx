@@ -11,7 +11,7 @@ import {
   type StudyExtractionResult,
 } from "../study/extraction";
 import { buildMockLabManualExtraction } from "../study/fictionalExtractionDemo";
-import { isValidIsoDate, parseStudyJsonText } from "../study/parseStudy";
+import { asStudyPlanV1, isValidIsoDate, parseStudyJsonText } from "../study/parseStudy";
 import { formatExtractionHttpError } from "./extractErrors";
 import {
   GEMINI_API_TERMS_HREF,
@@ -351,7 +351,7 @@ export function SetupScreen({
     }
 
     const text = await file.text();
-    const res = parseStudyJsonText(text);
+    const res = asStudyPlanV1(parseStudyJsonText(text));
     if (!res.ok) {
       setJsonErrors(res.errors);
       setJsonStatus(

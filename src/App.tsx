@@ -3,7 +3,7 @@ import { buildForecast } from "./engine/forecast";
 import { runMonteCarloSimulation } from "./engine/simulation";
 import type { StudyExtractionResult } from "./study/extraction";
 import fictionalStudyRaw from "./study/fictionalStudy.json";
-import { parseStudy } from "./study/parseStudy";
+import { asStudyPlanV1, parseStudy } from "./study/parseStudy";
 import type { EnrollmentParams, LossAssumptions, StudyPlan } from "./study/types";
 import { ControlsDrawer } from "./ui/ControlsDrawer";
 import { DestinationTable } from "./ui/DestinationTable";
@@ -26,7 +26,7 @@ import {
 import { WeeklyTimeline, type TimelineGroupMode } from "./ui/WeeklyTimeline";
 
 function loadBundledStudy(): StudyPlan {
-  const res = parseStudy(fictionalStudyRaw);
+  const res = asStudyPlanV1(parseStudy(fictionalStudyRaw));
   if (!res.ok) {
     throw new Error(`Bundled study failed validation: ${res.errors[0]?.message ?? "unknown"}`);
   }

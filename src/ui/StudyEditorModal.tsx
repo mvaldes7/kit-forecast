@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { parseStudyJsonText } from "../study/parseStudy";
+import { asStudyPlanV1, parseStudyJsonText } from "../study/parseStudy";
 import {
   MAX_STUDY_UPLOAD_BYTES,
   type StudyPlan,
@@ -81,7 +81,7 @@ export function StudyEditorModal({
   if (!open) return null;
 
   const handleValidateAndApply = () => {
-    const res = parseStudyJsonText(draftText);
+    const res = asStudyPlanV1(parseStudyJsonText(draftText));
     if (!res.ok) {
       setErrors(res.errors);
       setStatusMessage(
@@ -111,7 +111,7 @@ export function StudyEditorModal({
     }
     const text = await file.text();
     setDraftText(text);
-    const res = parseStudyJsonText(text);
+    const res = asStudyPlanV1(parseStudyJsonText(text));
     if (!res.ok) {
       setErrors(res.errors);
       setStatusMessage(

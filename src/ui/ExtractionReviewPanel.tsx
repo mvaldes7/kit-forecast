@@ -11,7 +11,7 @@ import {
   visitIndexFromPath,
   type FlagStatus,
 } from "../study/flagHandling";
-import { parseStudyJsonText } from "../study/parseStudy";
+import { asStudyPlanV1, parseStudyJsonText } from "../study/parseStudy";
 import { applyDraftUpdate, isDraftRecord, parseDraftRecord } from "../study/reviewDraft";
 import type { EnrollmentParams, StudyPlan, StudyValidationError } from "../study/types";
 import { ExtractedPlanEditor } from "./ExtractedPlanEditor";
@@ -110,7 +110,7 @@ export function ExtractionReviewPanel({
   }, [rawParsed, initialDraftObj, draftText, initialText]);
 
   const isEditedByUser = editedPaths.length > 0;
-  const parsed = useMemo(() => parseStudyJsonText(draftText), [draftText]);
+  const parsed = useMemo(() => asStudyPlanV1(parseStudyJsonText(draftText)), [draftText]);
   const validationErrors: StudyValidationError[] = parsed.ok ? [] : parsed.errors;
   const draftRecord = useMemo(() => {
     if (rawParsed.ok && isDraftRecord(rawParsed.value)) return rawParsed.value;

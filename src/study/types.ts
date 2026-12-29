@@ -1,3 +1,5 @@
+import type { StudyPlanV2 } from "./schemaV2.js";
+
 export type StorageCondition =
   | "ambient"
   | "refrigerated"
@@ -115,9 +117,9 @@ export interface LossAssumptions {
 }
 
 /**
- * Runtime study plan accepted by parseStudy(). schemaVersion stays 1.
- * Population-aware StudyPlan v2 types and v1 mapping: schemaV2.ts
- * (docs/adrs/0001-studyplan-v2-populations.md). Authored v2 JSON is M8-2.
+ * Runtime study plan consumed by the forecast engine, Review gate, and
+ * extraction prompt. schemaVersion stays 1. Authored schemaVersion 2 is
+ * validated by parseStudy() (M8-2) as StudyPlanV2 in schemaV2.ts.
  */
 export interface StudyPlan {
   schemaVersion: 1;
@@ -139,7 +141,8 @@ export interface StudyValidationError {
 }
 
 export type ParseStudyResult =
-  | { ok: true; study: StudyPlan }
+  | { ok: true; schemaVersion: 1; study: StudyPlan }
+  | { ok: true; schemaVersion: 2; study: StudyPlanV2 }
   | { ok: false; errors: StudyValidationError[] };
 
 export const STORAGE_LABELS: Record<StorageCondition, string> = {

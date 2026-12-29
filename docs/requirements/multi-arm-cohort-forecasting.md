@@ -1,6 +1,6 @@
 # Requirements: multi-arm and multi-cohort forecasting
 
-Status: M8-1 schema ADR and TypeScript types landed; `parseStudy` still accepts only schemaVersion 1. Runtime multi-arm behavior is not implemented.
+Status: M8-1 schema ADR and TypeScript types landed; M8-2 `parseStudy` accepts authored schemaVersion 2. Runtime multi-arm extraction, engine, and charts are not implemented.
 Related: `docs/scope.md` §10; `ROADMAP.md` M8; schema ADR `docs/adrs/0001-studyplan-v2-populations.md`.
 
 ## 1. Problem and outcome

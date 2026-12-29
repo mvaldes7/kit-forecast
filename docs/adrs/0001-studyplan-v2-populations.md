@@ -1,10 +1,10 @@
 # ADR 0001: StudyPlan v2 population taxonomy
 
-Status: Accepted (M8-1)
+Status: Accepted (M8-1); parser landed (M8-2)
 Date: 2026-12-28
-Related: `docs/requirements/multi-arm-cohort-forecasting.md`, `ROADMAP.md` M8-1–M8-2, `src/study/schemaV2.ts`
+Related: `docs/requirements/multi-arm-cohort-forecasting.md`, `ROADMAP.md` M8-1–M8-2, `src/study/schemaV2.ts`, `src/study/parseStudy.ts`
 
-This ADR defines the StudyPlan v2 data model. It does not change runtime parsing, extraction, forecast, or simulation. `parseStudy()` continues to accept only `schemaVersion: 1`. Authored v2 JSON lands in M8-2.
+This ADR defines the StudyPlan v2 data model. `parseStudy()` accepts `schemaVersion: 1` and authored `schemaVersion: 2`. Extraction, forecast, and simulation still consume StudyPlan v1 via `asStudyPlanV1()`.
 
 ## 1. Context
 
@@ -78,7 +78,7 @@ interface RuleApplicability {
 - Omitted object, empty object, or omitted field: no restriction on that dimension (shared).
 - Empty `include*Ids` array: **invalid / unresolved**. It does not mean "nobody" and must not default to "everybody".
 - A participant matches when every specified dimension matches (AND). `includeArmIds` requires the participant's arm; `excludeArmIds` forbids it. Cohort lists match the participant's optional cohort; a participant with no cohort does not match `includeCohortIds` and is not removed by `excludeCohortIds`.
-- Include and exclude of the same ID, unknown IDs, and overlapping schedule rules that would generate the same visit+tube twice for one participant are unresolved.
+- Include and exclude of the same ID, unknown IDs, overlapping schedule rules that would generate the same visit+tube twice for one participant, and includeCohortIds for a nested cohort whose parent arm is missing from includeArmIds or listed in excludeArmIds, are unresolved.
 - Unsupported free-text conditions are never stored as applicability. They go in `unresolvedRules`.
 
 Unresolved rules stay visible and are excluded from a trusted projection. They must not be rewritten as shared.
@@ -115,12 +115,12 @@ Reserved arm id `all` is forbidden in authored v2 JSON (M8-2). v1 files serializ
 
 ## 4. Out of scope for this ADR / M8-1
 
-- Parsing or validating authored v2 JSON (`parseStudy` still requires version 1) — M8-2
+- Parsing or validating authored v2 JSON — landed in M8-2 (`parseStudy`, `asStudyPlanV1`, `normalizeParsedStudyToV2`)
 - Extraction, Review UI, engine, charts — M8-3–M8-8
 - Adaptive randomization, event-triggered collections, recollection, CTMS integrations, real patient data
 
 ## 5. Consequences
 
 - Types live in `src/study/schemaV2.ts`. Runtime `StudyPlan` in `types.ts` stays `schemaVersion: 1`.
-- M8-2 must validate unique IDs, reserved `all`, allocation totals, nested cohort `armId`, applicability issues, and unique `visitId`.
+- M8-2 validates unique IDs, reserved `all`, allocation totals, nested cohort `armId`, applicability issues, and unique `visitId`. Catalog/allocation integrity fails parse; empty include, unknown applicability IDs, include/exclude overlap, nested-cohort/arm contradictions, and overlapping visit+tube rules are stored on `unresolvedRules`.
 - AURORA-301 and other v1 fixtures remain the compatibility baseline.

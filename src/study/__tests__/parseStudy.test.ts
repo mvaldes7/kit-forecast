@@ -1,12 +1,12 @@
 import { diffStudyValues, isPathEdited } from "../diffStudy";
 import { describe, expect, it } from "vitest";
 import fictionalStudy from "../fictionalStudy.json";
-import { parseStudy, parseStudyJsonText } from "../parseStudy";
+import { asStudyPlanV1, parseStudy, parseStudyJsonText } from "../parseStudy";
 import { MAX_STUDY_UPLOAD_BYTES } from "../types";
 
 describe("parseStudy", () => {
   it("validates the bundled fictional AURORA-301 study cleanly", () => {
-    const result = parseStudy(fictionalStudy);
+    const result = asStudyPlanV1(parseStudy(fictionalStudy));
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.study.studyCode).toBe("AURORA-301");
@@ -41,7 +41,7 @@ describe("parseStudy", () => {
     delete copy.defaultAssumptions.inboundTransitHours;
     delete copy.defaultAssumptions.processingHours;
     delete copy.defaultAssumptions.outboundTransitHours;
-    const result = parseStudy(copy);
+    const result = asStudyPlanV1(parseStudy(copy));
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.study.defaultAssumptions.siteHoldHours).toBe(6);
@@ -86,7 +86,7 @@ describe("parseStudy", () => {
   });
 
   it("accepts omitted tube-code overrides and keeps bundled assumptions unchanged", () => {
-    const result = parseStudy(fictionalStudy);
+    const result = asStudyPlanV1(parseStudy(fictionalStudy));
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.study.defaultAssumptions.tubeLossOverrides).toBeUndefined();
@@ -102,7 +102,7 @@ describe("parseStudy", () => {
       "PAX-2.5ML": { missedCollection: 0.04, destruction: 0.02 },
       "EDTA-4ML": { improperStorage: 0.03 },
     };
-    const result = parseStudy(copy);
+    const result = asStudyPlanV1(parseStudy(copy));
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.study.defaultAssumptions.tubeLossOverrides).toEqual({
