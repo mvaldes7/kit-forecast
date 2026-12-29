@@ -328,6 +328,24 @@ describe("parseStudy schemaVersion 2", () => {
     expect(reasons).toContain("empty_include");
   });
 
+  it("accepts unresolved-rule citations that omit page for Word or plain-text sources", () => {
+    const draft = validTwoArmStudy();
+    draft.unresolvedRules = [
+      {
+        ruleId: "visit:w0:pax-active",
+        reason: "unknown_predicate",
+        message: "PK if clinically indicated is not a supported applicability expression.",
+        citation: { excerpt: "Collect PK if clinically indicated after dosing." },
+      },
+    ];
+    const result = parseStudy(draft);
+    expect(result.ok).toBe(true);
+    if (!result.ok || result.schemaVersion !== 2) return;
+    const rule = result.study.unresolvedRules.find((r) => r.reason === "unknown_predicate");
+    expect(rule?.citation?.excerpt).toContain("clinically indicated");
+    expect(rule?.citation?.page).toBeUndefined();
+  });
+
   it("rejects unknown v2 fields and v1 visits on a v2 document", () => {
     const extra = validTwoArmStudy();
     extra.visits = [];

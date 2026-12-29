@@ -2,6 +2,10 @@ import type { ExtractionCitation, UncertainField } from "./extraction.js";
 import { isRecord } from "./parseHelpers.js";
 import { asStudyPlanV1 } from "./parseStudy.js";
 import {
+  detectUnresolvedPredicatesFromDraft,
+  mergeUnresolvedRules,
+} from "./parseStudyV2.js";
+import {
   isSharedApplicability,
   UNRESOLVED_RULE_REASONS,
   type RuleApplicability,
@@ -15,6 +19,10 @@ export const V2_EXTRACTION_RUNTIME_WARNING =
 
 export const UNRESOLVED_APPLICABILITY_WARNING =
   "One or more arm, cohort, allocation, or applicability statements could not be resolved and were not treated as applying to all participants.";
+
+export const FLAG_REASON_MAX = 300;
+export const FLAG_ACTION_MAX = 240;
+export const CITATION_EXCERPT_MAX = 300;
 
 const UNRESOLVED_REASON_SET = new Set<string>(UNRESOLVED_RULE_REASONS);
 
@@ -44,11 +52,21 @@ export function pushUniqueWarning(warnings: string[], message: string): void {
 }
 
 export function pushUniqueFlag(flags: UncertainField[], flag: UncertainField): void {
+  const reason = flag.reason.trim().slice(0, FLAG_REASON_MAX);
+  const suggestedAction = flag.suggestedAction.trim().slice(0, FLAG_ACTION_MAX);
   const exists = flags.some(
-    (f) => f.path === flag.path && f.severity === flag.severity && f.reason === flag.reason
+    (f) =>
+      f.path === flag.path &&
+      f.severity === flag.severity &&
+      (f.reason === reason || f.reason.startsWith(reason) || reason.startsWith(f.reason))
   );
   if (!exists) {
-    flags.push(flag);
+    flags.push({
+      path: flag.path,
+      severity: flag.severity,
+      reason,
+      suggestedAction,
+    });
   }
 }
 
@@ -60,22 +78,27 @@ export function looksLikeStudyPlanV2(studyDraft: unknown): boolean {
  * Extra citation objects (same shape the model returns) taken from unresolved
  * rule citations so page/excerpt evidence is not dropped when parse fails.
  */
+function citationExcerptKey(excerpt: string): string {
+  return excerpt.trim().slice(0, CITATION_EXCERPT_MAX);
+}
+
 export function mergeCitationInputs(raw: unknown, extras: unknown[]): unknown[] {
   const base: unknown[] = Array.isArray(raw) ? [...raw] : [];
   const seen = new Set<string>();
   for (const item of base) {
     if (isRecord(item) && typeof item.path === "string" && typeof item.excerpt === "string") {
-      seen.add(`${item.path}\0${item.excerpt.trim()}`);
+      seen.add(`${item.path}\0${citationExcerptKey(item.excerpt)}`);
     }
   }
   for (const item of extras) {
     if (!isRecord(item) || typeof item.path !== "string" || typeof item.excerpt !== "string") {
       continue;
     }
-    const key = `${item.path}\0${item.excerpt.trim()}`;
+    const excerpt = citationExcerptKey(item.excerpt);
+    const key = `${item.path}\0${excerpt}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    base.push(item);
+    base.push({ ...item, excerpt });
   }
   return base;
 }
@@ -88,7 +111,9 @@ export function unresolvedCitationsFromDraft(studyDraft: unknown): unknown[] {
   studyDraft.unresolvedRules.slice(0, 80).forEach((item, index) => {
     if (!isRecord(item) || !isRecord(item.citation)) return;
     const excerpt =
-      typeof item.citation.excerpt === "string" ? item.citation.excerpt.trim() : "";
+      typeof item.citation.excerpt === "string"
+        ? item.citation.excerpt.trim().slice(0, CITATION_EXCERPT_MAX)
+        : "";
     if (!excerpt) return;
     const ruleId = typeof item.ruleId === "string" ? item.ruleId.trim() : "";
     const path = pathForRuleId(studyDraft, ruleId) ?? `unresolvedRules[${index}]`;
@@ -176,7 +201,7 @@ export function applyPopulationExtractionNormalization(
     flagMissingCitationCoverage(
       citations,
       uncertainFields,
-      ["applicability", "scheduleRules"],
+      ["applicability"],
       {
         path: "scheduleRules",
         severity: "missing",
@@ -226,7 +251,10 @@ function collectUnresolvedRules(
   if (parsed.ok && parsed.schemaVersion === 2) {
     return parsed.study.unresolvedRules;
   }
-  return parseRawUnresolvedRules(studyDraft);
+  return mergeUnresolvedRules(
+    parseRawUnresolvedRules(studyDraft),
+    detectUnresolvedPredicatesFromDraft(studyDraft)
+  );
 }
 
 function parseRawUnresolvedRules(studyDraft: unknown): UnresolvedRule[] {
@@ -249,13 +277,13 @@ function parseRawUnresolvedRules(studyDraft: unknown): UnresolvedRule[] {
       const excerpt =
         typeof item.citation.excerpt === "string" ? item.citation.excerpt.trim() : "";
       const page = item.citation.page;
-      if (
-        excerpt &&
-        typeof page === "number" &&
-        Number.isInteger(page) &&
-        page >= 1
-      ) {
-        rule.citation = { page, excerpt };
+      if (excerpt) {
+        rule.citation = {
+          excerpt,
+          ...(typeof page === "number" && Number.isInteger(page) && page >= 1
+            ? { page }
+            : {}),
+        };
       }
     }
     out.push(rule);

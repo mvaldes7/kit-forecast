@@ -95,7 +95,7 @@ export interface UnresolvedRule {
   ruleId: string;
   reason: UnresolvedRuleReason;
   message: string;
-  citation?: { page: number; excerpt: string };
+  citation?: { page?: number; excerpt: string };
 }
 
 export interface StudyPlanV2 {

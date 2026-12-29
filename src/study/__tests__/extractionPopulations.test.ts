@@ -321,4 +321,106 @@ describe("normalizeExtractionPayload population extraction (M8-3)", () => {
     expect(second.citations).toEqual(first.citations);
     expect(second.validStudy).toBeNull();
   });
+
+  it("does not duplicate long unresolved flags or citations on re-normalization", () => {
+    const study = validTwoArmStudy();
+    const longMessage = `Unsupported free-text condition. ${"x".repeat(340)}`;
+    const longExcerpt = `Collect PK if clinically indicated. ${"y".repeat(340)}`;
+    study.unresolvedRules = [
+      {
+        ruleId: "visit:w0:pax-active",
+        reason: "unknown_predicate",
+        message: longMessage,
+        citation: { page: 9, excerpt: longExcerpt },
+      },
+    ];
+    const first = normalizeExtractionPayload(twoArmPayload(study), "nova.pdf", false, 20);
+    const second = normalizeExtractionPayload(first, "nova.pdf", false, 20);
+    const predicateFlags = first.uncertainFields.filter((f) =>
+      f.reason.includes("Unsupported free-text condition")
+    );
+    expect(predicateFlags).toHaveLength(1);
+    expect(predicateFlags[0].reason.length).toBeLessThanOrEqual(300);
+    expect(second.uncertainFields).toEqual(first.uncertainFields);
+    const unresolvedCitations = first.citations.filter((c) =>
+      c.excerpt.includes("clinically indicated")
+    );
+    expect(unresolvedCitations).toHaveLength(1);
+    expect(unresolvedCitations[0].excerpt.length).toBeLessThanOrEqual(300);
+    expect(second.citations).toEqual(first.citations);
+  });
+
+  it("does not treat a shared scheduleRules citation as applicability coverage", () => {
+    const study = validTwoArmStudy();
+    const result = normalizeExtractionPayload(
+      twoArmPayload(study, {
+        citations: [
+          {
+            path: "populations.arms[0]",
+            page: 3,
+            excerpt: "Subjects are randomized 2:1 to Active or Placebo.",
+          },
+          {
+            path: "populations.allocations[0]",
+            page: 3,
+            excerpt: "Randomized 2:1 Active:Placebo (n=90).",
+          },
+          {
+            path: "scheduleRules[0]",
+            page: 6,
+            excerpt: "All subjects attend screening.",
+          },
+        ],
+      }),
+      "nova.pdf",
+      false,
+      20
+    );
+    expect(result.uncertainFields.some((f) => f.path === "scheduleRules")).toBe(true);
+  });
+
+  it("keeps Word unresolved citations without page and still flags them", () => {
+    const study = validTwoArmStudy();
+    study.unresolvedRules = [
+      {
+        ruleId: "visit:w0:pax-active",
+        reason: "unknown_predicate",
+        message: "PK if clinically indicated is not a supported applicability expression.",
+        citation: { excerpt: "Collect PK if clinically indicated after dosing." },
+      },
+    ];
+    const result = normalizeExtractionPayload(
+      twoArmPayload(study),
+      "nova.docx",
+      false,
+      null,
+      "docx"
+    );
+    expect(result.validationErrors.map((e) => e.message)).toContain(RUNTIME_V1_ONLY_MESSAGE);
+    expect(
+      result.uncertainFields.some((f) => f.reason.includes("clinically indicated"))
+    ).toBe(true);
+    expect(
+      result.citations.some(
+        (c) => c.excerpt.includes("clinically indicated") && c.page === null
+      )
+    ).toBe(true);
+  });
+
+  it("still flags parser-detected empty includes when v2 allocation parse fails", () => {
+    const study = validTwoArmStudy();
+    (study.populations as { allocations: unknown }).allocations = [];
+    const rules = study.scheduleRules as Array<{ collections: Array<Record<string, unknown>> }>;
+    rules[1].collections[1].applicability = { includeArmIds: [] };
+    const result = normalizeExtractionPayload(twoArmPayload(study), "nova.pdf", false, 20);
+    expect(result.validStudy).toBeNull();
+    expect(result.validationErrors.some((e) => e.path.includes("allocations"))).toBe(true);
+    expect(
+      result.uncertainFields.some(
+        (f) =>
+          f.path === "scheduleRules[1].collections[1].applicability" &&
+          f.reason.includes("Empty include")
+      )
+    ).toBe(true);
+  });
 });

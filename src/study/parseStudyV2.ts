@@ -768,17 +768,30 @@ function parseAuthoredUnresolvedRules(
         errors.push({ path: `${p}.citation`, message: "Citation must be an object." });
       } else {
         checkUnknownKeys(item.citation, CITATION_KEYS, `${p}.citation`, errors);
+        const excerpt = readNonEmptyString(
+          item.citation,
+          "excerpt",
+          `${p}.citation.excerpt`,
+          errors,
+          400
+        );
         const page = item.citation.page;
-        if (typeof page !== "number" || !Number.isInteger(page) || page < 1) {
-          errors.push({
-            path: `${p}.citation.page`,
-            message: "Must be an integer page number >= 1.",
-          });
+        if (page !== undefined) {
+          if (typeof page !== "number" || !Number.isInteger(page) || page < 1) {
+            errors.push({
+              path: `${p}.citation.page`,
+              message: "Must be an integer page number >= 1 when provided.",
+            });
+          }
         }
-        rule.citation = {
-          page: typeof page === "number" && Number.isInteger(page) && page >= 1 ? page : 1,
-          excerpt: readNonEmptyString(item.citation, "excerpt", `${p}.citation.excerpt`, errors, 400),
-        };
+        if (excerpt) {
+          rule.citation = {
+            excerpt,
+            ...(typeof page === "number" && Number.isInteger(page) && page >= 1
+              ? { page }
+              : {}),
+          };
+        }
       }
     }
     rules.push(rule);
@@ -926,7 +939,32 @@ function detectUnresolvedPredicates(
   return detected;
 }
 
-function mergeUnresolvedRules(
+/**
+ * Best-effort predicate scan for extraction when catalog/allocation errors
+ * prevent a full v2 parse. Empty includes and similar issues are not parse
+ * failures, so they should still become review flags.
+ */
+export function detectUnresolvedPredicatesFromDraft(input: unknown): UnresolvedRule[] {
+  if (!isRecord(input) || input.schemaVersion !== 2) return [];
+  const errors: StudyValidationError[] = [];
+  const { destIds } = parseDestinations(input.destinations, errors);
+  const { tubeCodes } = parseTubeTypes(input.tubeTypes, errors);
+  const defaultEnrollment = parseDefaultEnrollment(input.defaultEnrollment, errors);
+  const { populations } = parsePopulations(
+    input.populations,
+    defaultEnrollment.subjectCount,
+    errors
+  );
+  const scheduleRules = parseScheduleRules(
+    input.scheduleRules,
+    tubeCodes,
+    destIds,
+    errors
+  );
+  return detectUnresolvedPredicates(populations, scheduleRules);
+}
+
+export function mergeUnresolvedRules(
   authored: UnresolvedRule[],
   detected: UnresolvedRule[]
 ): UnresolvedRule[] {

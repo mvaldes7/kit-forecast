@@ -124,5 +124,5 @@ Reserved arm id `all` is forbidden in authored v2 JSON (M8-2). v1 files serializ
 
 - Types live in `src/study/schemaV2.ts`. Runtime `StudyPlan` in `types.ts` stays `schemaVersion: 1`.
 - M8-2 validates unique IDs, reserved `all`, allocation totals, nested cohort `armId`, applicability issues, and unique `visitId`. Catalog/allocation integrity fails parse; empty include, unknown applicability IDs, include/exclude overlap, nested-cohort/arm contradictions, and overlapping visit+tube rules are stored on `unresolvedRules`.
-- M8-3 extraction may emit schemaVersion 2 drafts. `normalizeExtractionPayload` keeps v2 `studyDraft`, surfaces `unresolvedRules` as flags/citations, and leaves `validStudy` null. Unknown applicability is never rewritten as shared.
+- M8-3 extraction may emit schemaVersion 2 drafts. `normalizeExtractionPayload` keeps v2 `studyDraft`, surfaces `unresolvedRules` as flags/citations, and leaves `validStudy` null. Unknown applicability is never rewritten as shared. Unresolved-rule citations require an excerpt; `page` is optional so Word/plain-text extractions can omit it.
 - AURORA-301 and other v1 fixtures remain the compatibility baseline.

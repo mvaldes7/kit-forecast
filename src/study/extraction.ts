@@ -5,6 +5,9 @@ import {
 } from "./documentFormats.js";
 import {
   applyPopulationExtractionNormalization,
+  CITATION_EXCERPT_MAX,
+  FLAG_ACTION_MAX,
+  FLAG_REASON_MAX,
   mergeCitationInputs,
   pushUniqueFlag,
   pushUniqueWarning,
@@ -105,7 +108,8 @@ function sanitizeCitations(
   for (const item of raw.slice(0, 100)) {
     if (!isRecord(item)) continue;
     const path = typeof item.path === "string" ? item.path.trim().slice(0, 160) : "";
-    const excerpt = typeof item.excerpt === "string" ? item.excerpt.trim().slice(0, 300) : "";
+    const excerpt =
+      typeof item.excerpt === "string" ? item.excerpt.trim().slice(0, CITATION_EXCERPT_MAX) : "";
     if (!path || !excerpt) continue;
 
     const rawPageVal = item.page;
@@ -155,10 +159,11 @@ function sanitizeUncertainFields(raw: unknown): UncertainField[] {
     if (!isRecord(item)) continue;
     const path = typeof item.path === "string" ? item.path.trim().slice(0, 160) : "";
     const severity = item.severity === "missing" ? "missing" : "uncertain";
-    const reason = typeof item.reason === "string" ? item.reason.trim().slice(0, 300) : "";
+    const reason =
+      typeof item.reason === "string" ? item.reason.trim().slice(0, FLAG_REASON_MAX) : "";
     const suggestedAction =
       typeof item.suggestedAction === "string"
-        ? item.suggestedAction.trim().slice(0, 240)
+        ? item.suggestedAction.trim().slice(0, FLAG_ACTION_MAX)
         : "Review against the lab manual before running the simulation.";
     if (path && reason) {
       const key = `${path}::${severity}::${reason}`;
