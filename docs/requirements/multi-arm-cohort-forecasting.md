@@ -1,8 +1,7 @@
 # Requirements: multi-arm and multi-cohort forecasting
 
-Status: Proposed; no application behavior is implemented by this document.
-Owner decision: Mike to approve prioritization before implementation.
-Related: `docs/scope.md` §10; `ROADMAP.md` M8.
+Status: M8-1 schema ADR and TypeScript types landed; `parseStudy` still accepts only schemaVersion 1. Runtime multi-arm behavior is not implemented.
+Related: `docs/scope.md` §10; `ROADMAP.md` M8; schema ADR `docs/adrs/0001-studyplan-v2-populations.md`.
 
 ## 1. Problem and outcome
 
@@ -123,7 +122,7 @@ interface ScopedVisitRule {
 }
 ```
 
-The example is illustrative only. Do not implement it verbatim without an ADR covering:
+The example is illustrative only. The accepted schema is `docs/adrs/0001-studyplan-v2-populations.md` and `src/study/schemaV2.ts`, covering:
 - whether cohorts are nested or orthogonal to arms;
 - whether allocations are fixed counts or stochastic proportions;
 - whether subjects may change assignment over time;
