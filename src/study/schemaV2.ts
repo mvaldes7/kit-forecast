@@ -7,8 +7,9 @@ import type {
 } from "./types.js";
 
 /**
- * StudyPlan v2 population types and v1 → in-memory v2 mapping (M8-1).
- * parseStudy() still accepts only schemaVersion 1. Authored v2 JSON is M8-2.
+ * StudyPlan v2 population types, v1 → in-memory v2 mapping, and helpers (M8-1 / M8-2).
+ * parseStudy() accepts schemaVersion 1 and authored schemaVersion 2.
+ * The forecast engine, Review gate, and extraction prompt still consume StudyPlan v1.
  * Decisions: docs/adrs/0001-studyplan-v2-populations.md
  */
 
@@ -76,15 +77,18 @@ export interface ScheduleRule {
   collections: CollectionRule[];
 }
 
-export type UnresolvedRuleReason =
-  | "unknown_predicate"
-  | "conflicting_statements"
-  | "unsupported_expression"
-  | "empty_include"
-  | "unknown_population_id"
-  | "overlapping_rules"
-  | "crossover_or_adaptive"
-  | "missing_allocation";
+export const UNRESOLVED_RULE_REASONS = [
+  "unknown_predicate",
+  "conflicting_statements",
+  "unsupported_expression",
+  "empty_include",
+  "unknown_population_id",
+  "overlapping_rules",
+  "crossover_or_adaptive",
+  "missing_allocation",
+] as const;
+
+export type UnresolvedRuleReason = (typeof UNRESOLVED_RULE_REASONS)[number];
 
 export interface UnresolvedRule {
   ruleId: string;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildMockLabManualExtraction } from "../fictionalExtractionDemo";
-import { parseStudy } from "../parseStudy";
+import { asStudyPlanV1, parseStudy } from "../parseStudy";
 import {
   addVisit,
   applyDraftUpdate,
@@ -30,7 +30,7 @@ describe("reviewDraft visit and tube edits", () => {
       setVisitField(draft, 0, "name", "Screening (revised)");
     });
     expect(next).not.toBeNull();
-    const parsed = parseStudy(JSON.parse(next as string));
+    const parsed = asStudyPlanV1(parseStudy(JSON.parse(next as string)));
     expect(parsed.ok).toBe(true);
     if (parsed.ok) {
       expect(parsed.study.visits[0].dayOffset).toBe(-14);
@@ -43,7 +43,7 @@ describe("reviewDraft visit and tube edits", () => {
     const text = JSON.stringify(extraction.studyDraft, null, 2);
     const added = applyDraftUpdate(text, (draft) => addVisit(draft));
     expect(added).not.toBeNull();
-    const addedParsed = parseStudy(JSON.parse(added as string));
+    const addedParsed = asStudyPlanV1(parseStudy(JSON.parse(added as string)));
     expect(addedParsed.ok).toBe(true);
     if (addedParsed.ok) {
       expect(addedParsed.study.visits.length).toBe(4);
@@ -55,7 +55,7 @@ describe("reviewDraft visit and tube edits", () => {
       removeVisit(draft, 0);
       removeVisit(draft, 0);
     });
-    const removedParsed = parseStudy(JSON.parse(removed as string));
+    const removedParsed = asStudyPlanV1(parseStudy(JSON.parse(removed as string)));
     expect(removedParsed.ok).toBe(true);
     if (removedParsed.ok) {
       expect(removedParsed.study.visits.length).toBe(1);
@@ -69,7 +69,7 @@ describe("reviewDraft visit and tube edits", () => {
       setCollectionField(draft, 0, 0, "stabilityHours", 72);
       setCollectionRoutingMode(draft, 0, 0, "split");
     });
-    const parsed = parseStudy(JSON.parse(next as string));
+    const parsed = asStudyPlanV1(parseStudy(JSON.parse(next as string)));
     expect(parsed.ok).toBe(true);
     if (parsed.ok) {
       expect(parsed.study.visits[0].collections[0].stabilityHours).toBe(72);
@@ -93,7 +93,7 @@ describe("reviewDraft visit and tube edits", () => {
       setTubeTypeField(nextDraft, 0, "defaultStabilityHours", 72);
       setTubeTypeField(nextDraft, 0, "code", "K2-PL-B");
     });
-    const parsed = parseStudy(JSON.parse(next as string));
+    const parsed = asStudyPlanV1(parseStudy(JSON.parse(next as string)));
     expect(parsed.ok).toBe(true);
     if (parsed.ok) {
       expect(parsed.study.tubeTypes[0].code).toBe("K2-PL-B");
@@ -111,7 +111,7 @@ describe("reviewDraft visit and tube edits", () => {
     const next = applyDraftUpdate(text, (draft) => {
       setTubeTypeField(draft, 0, "code", "K2-PL-B");
     });
-    const parsed = parseStudy(JSON.parse(next as string));
+    const parsed = asStudyPlanV1(parseStudy(JSON.parse(next as string)));
     expect(parsed.ok).toBe(true);
     if (parsed.ok) {
       expect(parsed.study.visits[1].collections[1].tubeCode).toBe("SST-5ML");
@@ -125,7 +125,7 @@ describe("reviewDraft visit and tube edits", () => {
       setTubeTypeField(draft, 0, "code", "");
       setTubeTypeField(draft, 0, "code", "K2-PL-B");
     });
-    const parsed = parseStudy(JSON.parse(next as string));
+    const parsed = asStudyPlanV1(parseStudy(JSON.parse(next as string)));
     expect(parsed.ok).toBe(true);
     if (parsed.ok) {
       expect(parsed.study.tubeTypes[0].code).toBe("K2-PL-B");

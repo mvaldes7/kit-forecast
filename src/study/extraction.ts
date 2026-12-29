@@ -3,7 +3,7 @@ import {
   isPdfMagicBytes,
   type StudyDocumentKind,
 } from "./documentFormats.js";
-import { parseStudy } from "./parseStudy.js";
+import { asStudyPlanV1, parseStudy } from "./parseStudy.js";
 import type { StudyPlan, StudyValidationError } from "./types.js";
 
 // 4 MB cap verified at ~4 ms base64 CPU in workerd (well under Workers Free 10 ms CPU & 128 MB RAM limits)
@@ -215,7 +215,7 @@ export function normalizeExtractionPayload(
       : null);
 
   const studyDraft = "study" in rawPayload ? rawPayload.study : rawPayload.studyDraft ?? {};
-  const parsed = parseStudy(studyDraft);
+  const parsed = asStudyPlanV1(parseStudy(studyDraft));
   const warnings: string[] = [];
   if (Array.isArray(rawPayload.warnings)) {
     for (const w of rawPayload.warnings) {

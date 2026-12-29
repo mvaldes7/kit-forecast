@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import fictionalStudy from "../fictionalStudy.json";
-import { parseStudy } from "../parseStudy";
+import { asStudyPlanV1, normalizeParsedStudyToV2, parseStudy } from "../parseStudy";
 import {
   allocateByLargestRemainder,
   emptyIncludeIsUnresolved,
@@ -13,7 +13,6 @@ import {
   participantMatchesApplicability,
   proportionsSumToOne,
   V1_IMPLICIT_ARM_ID,
-  type StudyPlanV2,
 } from "../schemaV2";
 
 describe("StudyPlan v2 applicability helpers", () => {
@@ -103,7 +102,7 @@ describe("Hamilton largest-remainder allocation", () => {
 
 describe("v1 to in-memory v2 mapping", () => {
   it("maps AURORA-301 onto a single implicit arm with stable rule ids", () => {
-    const parsed = parseStudy(fictionalStudy);
+    const parsed = asStudyPlanV1(parseStudy(fictionalStudy));
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
 
@@ -139,56 +138,25 @@ describe("v1 to in-memory v2 mapping", () => {
     );
   });
 
-  it("still rejects authored schemaVersion 2 at the parseStudy boundary", () => {
-    const v2Draft: StudyPlanV2 = {
-      schemaVersion: 2,
-      studyCode: "MULTI-001",
-      title: "Fictional two-arm example",
-      isFictional: true,
-      description: "Types-only fixture; not parsed.",
-      centralLabName: "Central Hub",
-      destinations: [],
-      tubeTypes: [],
-      defaultEnrollment: {
-        subjectCount: 90,
-        siteCount: 6,
-        startDate: "2027-01-04",
-        enrollmentWeeks: 12,
-        screeningFailureRate: 0.1,
-        dropoutRate: 0.1,
-      },
-      defaultAssumptions: {
-        seed: 1,
-        iterations: 10,
-        missedCollection: 0,
-        improperStorage: 0,
-        transitLoss: 0,
-        destruction: 0,
-        stabilityExpiry: 0,
-        siteHoldHours: 6,
-        inboundTransitHours: 18,
-        processingHours: 6,
-        outboundTransitHours: 18,
-      },
-      populations: {
-        arms: [
-          { id: "A", name: "Arm A" },
-          { id: "B", name: "Arm B" },
-        ],
-        cohorts: [],
-        allocations: [
-          { mode: "counts", armId: "A", subjectCount: 60 },
-          { mode: "counts", armId: "B", subjectCount: 30 },
-        ],
-      },
-      scheduleRules: [],
-      unresolvedRules: [],
-    };
-
-    const result = parseStudy(v2Draft);
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.errors.map((e) => e.path)).toContain("schemaVersion");
+  it("does not treat the in-memory v1 mapping as authored v2 JSON", () => {
+    const parsed = asStudyPlanV1(parseStudy(fictionalStudy));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const mapped = mapStudyPlanV1ToV2(parsed.study);
+    const authored = parseStudy(mapped);
+    expect(authored.ok).toBe(false);
+    if (!authored.ok) {
+      expect(authored.errors.some((e) => e.message.includes("reserved"))).toBe(true);
     }
+  });
+
+  it("normalizes a parsed v1 study to the same in-memory v2 view", () => {
+    const parsed = parseStudy(fictionalStudy);
+    const normalized = normalizeParsedStudyToV2(parsed);
+    const v1 = asStudyPlanV1(parsed);
+    expect(normalized.ok).toBe(true);
+    expect(v1.ok).toBe(true);
+    if (!normalized.ok || !v1.ok) return;
+    expect(normalized.study).toEqual(mapStudyPlanV1ToV2(v1.study));
   });
 });

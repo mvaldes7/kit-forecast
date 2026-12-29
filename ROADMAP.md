@@ -138,7 +138,7 @@ Items marked **Proposed** are ideas that Mike has not decided on yet.
 
 ## M8 Multi-arm, cohort-aware projections
 
-**Goal:** Model a multi-arm / multi-cohort study in one StudyPlan and one projection without treating every visit or collection as universal. Schema ADR and TypeScript types landed in M8-1; `parseStudy` still accepts only schemaVersion 1. Runtime multi-arm extraction, engine, and charts are not implemented. Detailed acceptance criteria and task breakdown: [`docs/requirements/multi-arm-cohort-forecasting.md`](docs/requirements/multi-arm-cohort-forecasting.md). Schema decisions: [`docs/adrs/0001-studyplan-v2-populations.md`](docs/adrs/0001-studyplan-v2-populations.md).
+**Goal:** Model a multi-arm / multi-cohort study in one StudyPlan and one projection without treating every visit or collection as universal. Schema ADR and types landed in M8-1; `parseStudy` accepts authored schemaVersion 2 (M8-2). Runtime multi-arm extraction, engine, and charts are not implemented; the simulator still runs schemaVersion 1. Detailed acceptance criteria and task breakdown: [`docs/requirements/multi-arm-cohort-forecasting.md`](docs/requirements/multi-arm-cohort-forecasting.md). Schema decisions: [`docs/adrs/0001-studyplan-v2-populations.md`](docs/adrs/0001-studyplan-v2-populations.md).
 
 **Modeling principles**
 - A participant belongs to one mutually exclusive treatment arm at a time and may also belong to one or more explicitly modeled cohort/stratum dimensions. Do not assume "arm", "cohort", "dose level", "randomization group", and "study phase" are interchangeable.
@@ -151,7 +151,7 @@ Items marked **Proposed** are ideas that Mike has not decided on yet.
 | ID | Task | Output | Status |
 |---|---|---|---|
 | M8-1 | Define population taxonomy and StudyPlan v2 schema: arms, cohorts/strata, participant allocation, rule applicability, shared rules, and stable rule IDs; document migration from v1. ADR `docs/adrs/0001-studyplan-v2-populations.md`; types and v1→v2 mapping in `src/study/schemaV2.ts`. `parseStudy` still accepts only schemaVersion 1 | Schema ADR + types | Done |
-| M8-2 | Add parser validation and deterministic v1-to-v2 normalization; validate unique IDs, population references, mutually exclusive allocation totals, and unsupported/ambiguous predicates | Parser + tests | Planned |
+| M8-2 | Add parser validation and deterministic v1-to-v2 normalization; validate unique IDs, population references, mutually exclusive allocation totals, and unsupported/ambiguous predicates. `parseStudy` accepts schemaVersion 1 and 2; `asStudyPlanV1` keeps the simulator, Review gate, and extraction on v1; `normalizeParsedStudyToV2` maps parsed v1 studies in memory without rewriting files | Parser + tests | Done |
 | M8-3 | Extend extraction prompt/output normalization to extract arms, cohorts, allocation/enrollment assumptions, schedule branches, and applicability evidence with source citations | Extraction | Planned |
 | M8-4 | Extend Review & Correct UI to edit populations and rule applicability; show source citations, unresolved conditions, overlap/gap warnings, and an explicit approval gate | Review UX | Planned |
 | M8-5 | Implement population-aware enrollment and visit generation, including shared plus arm/cohort-specific collections and arm-specific dropout/screening assumptions where supplied | Forecast engine | Planned |

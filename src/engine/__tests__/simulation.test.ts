@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import fictionalStudy from "../../study/fictionalStudy.json";
-import { parseStudy } from "../../study/parseStudy";
+import { asStudyPlanV1, parseStudy } from "../../study/parseStudy";
 import type { LossAssumptions, StudyPlan } from "../../study/types";
 import { buildForecast } from "../forecast";
 import { runMonteCarloSimulation } from "../simulation";
 
 function getBundledStudy(): StudyPlan {
-  const parsed = parseStudy(fictionalStudy);
+  const parsed = asStudyPlanV1(parseStudy(fictionalStudy));
   if (!parsed.ok) throw new Error("Bundled study failed validation");
   return parsed.study;
 }
