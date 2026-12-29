@@ -93,6 +93,144 @@ describe("flagHandling", () => {
     ).toBe(true);
   });
 
+  it("treats filling or clearing a missing optional leaf as a correction", () => {
+    const original = {
+      visits: [
+        {
+          id: "W12",
+          collections: [
+            {
+              tubeCode: "EDTA-6ML",
+              routing: {
+                aliquots: [{ id: "cardiac-w12", volumeMl: 2 }],
+              },
+            },
+          ],
+        },
+      ],
+    };
+    const filled = {
+      visits: [
+        {
+          id: "W12",
+          collections: [
+            {
+              tubeCode: "EDTA-6ML",
+              routing: {
+                aliquots: [{ id: "cardiac-w12", volumeMl: 2, stabilityHoursOverride: 168 }],
+              },
+            },
+          ],
+        },
+      ],
+    };
+    expect(
+      isFlagCorrected(
+        "visits[0].collections[0].routing.aliquots[0].stabilityHoursOverride",
+        ["visits[0].collections[0].routing.aliquots[0].stabilityHoursOverride"],
+        original,
+        filled
+      )
+    ).toBe(true);
+    expect(
+      isFlagCorrected(
+        "visits[0].collections[0].routing.aliquots[0].stabilityHoursOverride",
+        [],
+        original,
+        original
+      )
+    ).toBe(false);
+    expect(
+      isFlagCorrected(
+        "visits[0].collections[0].routing.aliquots[0].stabilityHoursOverride",
+        ["visits[0].collections[0].routing.aliquots[0].stabilityHoursOverride"],
+        filled,
+        original
+      )
+    ).toBe(true);
+  });
+
+  it("still matches a visit after its id is renamed when length is unchanged", () => {
+    const original = {
+      visits: [
+        { id: "SCR", dayOffset: -10 },
+        { id: "W1D1", dayOffset: 1 },
+      ],
+    };
+    const renamed = {
+      visits: [
+        { id: "SCREEN", dayOffset: -10 },
+        { id: "W1D1", dayOffset: 1 },
+      ],
+    };
+    expect(isFlagCorrected("visits[0].id", ["visits[0].id"], original, renamed)).toBe(true);
+    expect(
+      isFlagCorrected("visits[0].dayOffset", ["visits[0].id"], original, renamed)
+    ).toBe(false);
+    const renamedAndEdited = {
+      visits: [
+        { id: "SCREEN", dayOffset: 0 },
+        { id: "W1D1", dayOffset: 1 },
+      ],
+    };
+    expect(
+      isFlagCorrected("visits[0].dayOffset", ["visits[0].dayOffset"], original, renamedAndEdited)
+    ).toBe(true);
+  });
+
+  it("keeps a collection flag on the original tubeCode across add/remove of other collections", () => {
+    const original = {
+      visits: [
+        {
+          id: "W1D1",
+          collections: [
+            { tubeCode: "EDTA-6ML", stabilityHours: 48 },
+            { tubeCode: "SST-5ML", stabilityHours: 168 },
+          ],
+        },
+      ],
+    };
+    const editedAndAdded = {
+      visits: [
+        {
+          id: "W1D1",
+          collections: [
+            { tubeCode: "EDTA-6ML", stabilityHours: 72 },
+            { tubeCode: "SST-5ML", stabilityHours: 168 },
+            { tubeCode: "RNA-4ML", stabilityHours: 24 },
+          ],
+        },
+      ],
+    };
+    expect(
+      isFlagCorrected(
+        "visits[0].collections[0].stabilityHours",
+        ["visits[0].collections[0].stabilityHours"],
+        original,
+        editedAndAdded
+      )
+    ).toBe(true);
+    const swappedSlot = {
+      visits: [
+        {
+          id: "W1D1",
+          collections: [
+            { tubeCode: "RNA-4ML", stabilityHours: 24 },
+            { tubeCode: "SST-5ML", stabilityHours: 168 },
+          ],
+        },
+      ],
+    };
+    expect(
+      isFlagCorrected(
+        "visits[0].collections[0].stabilityHours",
+        ["visits[0].collections[0].stabilityHours"],
+        original,
+        swappedSlot
+      )
+    ).toBe(false);
+  });
+
   it("routes flags to the visit editor, tube editor, or JSON", () => {
     expect(flagEditorTarget("study.visits")).toBe("visits");
     expect(flagEditorTarget("visits[2].collections[0].routing")).toBe("visits");

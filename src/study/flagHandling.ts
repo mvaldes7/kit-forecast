@@ -62,11 +62,74 @@ function jsonEqual(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+function uniqueByStringField(
+  arr: readonly unknown[],
+  field: string,
+  value: string
+): unknown | undefined {
+  const matches = arr.filter((item) => isRecord(item) && item[field] === value);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 /**
- * Follow `path` on `original`, then find the same entity on `current`
- * (visit/aliquot by `id`, tube type by `code`, collections by index when
- * that visit's collection count is unchanged). Returns not-found when the
- * original item was removed or an unkeyed list was spliced.
+ * Find the current item that corresponds to `origArr[index]`:
+ * visit/aliquot by `id`, tube type by `code`, collection by unique `tubeCode`.
+ * If the identity field was renamed, fall back to the same index when the
+ * array was not spliced. Collections with duplicate tube codes also require
+ * unchanged length and the same tubeCode at that index.
+ */
+function matchArrayItem(
+  arrayKey: string,
+  origArr: readonly unknown[],
+  curArr: readonly unknown[],
+  index: number
+): { orig: unknown; cur: unknown } | null {
+  const origItem = origArr[index];
+  if (origItem === undefined) return null;
+
+  const field = identityFieldForArrayKey(arrayKey);
+  if (field && isRecord(origItem) && typeof origItem[field] === "string" && origItem[field]) {
+    const id = origItem[field];
+    const match = curArr.find((item) => isRecord(item) && item[field] === id);
+    if (match !== undefined) return { orig: origItem, cur: match };
+    if (origArr.length === curArr.length && curArr[index] !== undefined) {
+      return { orig: origItem, cur: curArr[index] };
+    }
+    return null;
+  }
+
+  if (
+    arrayKey === "collections" &&
+    isRecord(origItem) &&
+    typeof origItem.tubeCode === "string" &&
+    origItem.tubeCode
+  ) {
+    const origUnique = uniqueByStringField(origArr, "tubeCode", origItem.tubeCode);
+    const curUnique = uniqueByStringField(curArr, "tubeCode", origItem.tubeCode);
+    if (origUnique !== undefined && curUnique !== undefined) {
+      return { orig: origItem, cur: curUnique };
+    }
+    const curItem = curArr[index];
+    if (
+      origArr.length === curArr.length &&
+      isRecord(curItem) &&
+      curItem.tubeCode === origItem.tubeCode
+    ) {
+      return { orig: origItem, cur: curItem };
+    }
+    return null;
+  }
+
+  if (origArr.length !== curArr.length) return null;
+  const curItem = curArr[index];
+  if (curItem === undefined) return null;
+  return { orig: origItem, cur: curItem };
+}
+
+/**
+ * Follow `path` on `original`, then find the same entity on `current`.
+ * The leaf key may be missing on either side (filled-in or cleared optional).
+ * Returns not-found when the original item was removed or cannot be identified.
  */
 function currentValueForFlagPath(
   original: unknown,
@@ -80,43 +143,24 @@ function currentValueForFlagPath(
     const seg = segs[i];
     if (seg.kind !== "key") return { found: false };
     const next = segs[i + 1];
+    const isLast = i === segs.length - 1;
     if (next?.kind === "index") {
       if (!isRecord(orig) || !isRecord(cur)) return { found: false };
       const origArr = orig[seg.key];
       const curArr = cur[seg.key];
       if (!Array.isArray(origArr) || !Array.isArray(curArr)) return { found: false };
-      const origItem = origArr[next.index];
-      if (origItem === undefined) return { found: false };
-      const field = identityFieldForArrayKey(seg.key);
-      if (field && isRecord(origItem) && typeof origItem[field] === "string" && origItem[field]) {
-        const id = origItem[field];
-        const match = curArr.find((item) => isRecord(item) && item[field] === id);
-        if (match !== undefined) {
-          orig = origItem;
-          cur = match;
-        } else if (
-          field === "code" &&
-          origArr.length === curArr.length &&
-          curArr[next.index] !== undefined
-        ) {
-          orig = origItem;
-          cur = curArr[next.index];
-        } else {
-          return { found: false };
-        }
-      } else {
-        if (origArr.length !== curArr.length) return { found: false };
-        const curItem = curArr[next.index];
-        if (curItem === undefined) return { found: false };
-        orig = origItem;
-        cur = curItem;
-      }
+      const matched = matchArrayItem(seg.key, origArr, curArr, next.index);
+      if (!matched) return { found: false };
+      orig = matched.orig;
+      cur = matched.cur;
       i += 1;
       continue;
     }
-    if (!isRecord(orig) || !isRecord(cur) || !(seg.key in orig) || !(seg.key in cur)) {
-      return { found: false };
+    if (!isRecord(orig) || !isRecord(cur)) return { found: false };
+    if (isLast) {
+      return { found: true, value: seg.key in cur ? cur[seg.key] : undefined };
     }
+    if (!(seg.key in orig) || !(seg.key in cur)) return { found: false };
     orig = orig[seg.key];
     cur = cur[seg.key];
   }
@@ -128,12 +172,20 @@ function originalValueForFlagPath(
   path: string
 ): { found: false } | { found: true; value: unknown } {
   let cur: unknown = original;
-  for (const seg of tokenizePath(path)) {
+  const segs = tokenizePath(path);
+  for (let i = 0; i < segs.length; i++) {
+    const seg = segs[i];
+    const isLast = i === segs.length - 1;
     if (seg.kind === "key") {
-      if (!isRecord(cur) || !(seg.key in cur)) return { found: false };
+      if (!isRecord(cur)) return { found: false };
+      if (!(seg.key in cur)) {
+        return isLast ? { found: true, value: undefined } : { found: false };
+      }
       cur = cur[seg.key];
     } else {
-      if (!Array.isArray(cur) || seg.index >= cur.length) return { found: false };
+      if (!Array.isArray(cur) || seg.index >= cur.length) {
+        return isLast ? { found: true, value: undefined } : { found: false };
+      }
       cur = cur[seg.index];
     }
   }
@@ -142,10 +194,11 @@ function originalValueForFlagPath(
 
 /**
  * A flag is corrected when the flagged field (or a nested field under it) changed
- * on the same entity. Bare array-slot diffs such as `visits[2]` from an
+ * on the same entity, including filling in a previously missing leaf or clearing
+ * an optional one. Bare array-slot diffs such as `visits[2]` from an
  * add/remove/reorder do not count. When original and current drafts are
- * provided, matching is by visit/aliquot `id` (and tube `code`) so a splice
- * cannot mark a later index's leaf as corrected.
+ * provided, matching is by visit/aliquot `id`, tube `code`, or unique collection
+ * `tubeCode` so a splice cannot mark a later index's leaf as corrected.
  */
 export function isFlagCorrected(
   flagPath: string,
