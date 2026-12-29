@@ -229,6 +229,58 @@ describe("parseStudy schemaVersion 2", () => {
     ).toBe(true);
   });
 
+  it("records a nested cohort that cannot belong to the included or excluded arms", () => {
+    const wrongArm = validTwoArmStudy();
+    const wrongArmRules = wrongArm.scheduleRules as Array<{
+      collections: Array<Record<string, unknown>>;
+    }>;
+    wrongArmRules[1].collections[1].applicability = {
+      includeArmIds: ["placebo"],
+      includeCohortIds: ["expansion"],
+    };
+    const wrongArmResult = parseStudy(wrongArm);
+    expect(wrongArmResult.ok).toBe(true);
+    if (!wrongArmResult.ok || wrongArmResult.schemaVersion !== 2) return;
+    expect(
+      wrongArmResult.study.unresolvedRules.some(
+        (r) =>
+          r.reason === "conflicting_statements" &&
+          r.ruleId === "visit:w0:pax-active" &&
+          r.message.includes("nested under arm")
+      )
+    ).toBe(true);
+
+    const excludedParent = validTwoArmStudy();
+    const excludedRules = excludedParent.scheduleRules as Array<{
+      collections: Array<Record<string, unknown>>;
+    }>;
+    excludedRules[1].collections[1].applicability = {
+      excludeArmIds: ["active"],
+      includeCohortIds: ["expansion"],
+    };
+    const excludedResult = parseStudy(excludedParent);
+    expect(excludedResult.ok).toBe(true);
+    if (!excludedResult.ok || excludedResult.schemaVersion !== 2) return;
+    expect(
+      excludedResult.study.unresolvedRules.some(
+        (r) => r.reason === "conflicting_statements" && r.message.includes("excludeArmIds")
+      )
+    ).toBe(true);
+
+    const matchingParent = validTwoArmStudy();
+    const matchingRules = matchingParent.scheduleRules as Array<{
+      collections: Array<Record<string, unknown>>;
+    }>;
+    matchingRules[1].collections[1].applicability = {
+      includeArmIds: ["active"],
+      includeCohortIds: ["expansion"],
+    };
+    const matchingResult = parseStudy(matchingParent);
+    expect(matchingResult.ok).toBe(true);
+    if (!matchingResult.ok || matchingResult.schemaVersion !== 2) return;
+    expect(matchingResult.study.unresolvedRules).toEqual([]);
+  });
+
   it("records overlapping visit+tube collections that would double-count a population", () => {
     const draft = validTwoArmStudy();
     const rules = draft.scheduleRules as Array<{ collections: Array<Record<string, unknown>> }>;

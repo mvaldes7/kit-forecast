@@ -117,7 +117,7 @@ export function parseStudyV2(input: Record<string, unknown>): ParseStudyResult {
     errors
   );
 
-  const { populations, armIds, cohortIds } = parsePopulations(
+  const { populations } = parsePopulations(
     input.populations,
     defaultEnrollment.subjectCount,
     errors
@@ -129,12 +129,7 @@ export function parseStudyV2(input: Record<string, unknown>): ParseStudyResult {
     errors
   );
   const authoredUnresolved = parseAuthoredUnresolvedRules(input.unresolvedRules, errors);
-  const detectedUnresolved = detectUnresolvedPredicates(
-    populations,
-    scheduleRules,
-    armIds,
-    cohortIds
-  );
+  const detectedUnresolved = detectUnresolvedPredicates(populations, scheduleRules);
   const unresolvedRules = mergeUnresolvedRules(authoredUnresolved, detectedUnresolved);
 
   if (errors.length > 0) {
@@ -791,13 +786,42 @@ function parseAuthoredUnresolvedRules(
   return rules;
 }
 
+function nestedCohortArmConflicts(
+  applicability: RuleApplicability,
+  cohortById: Map<string, CohortSpec>
+): string[] {
+  const messages: string[] = [];
+  for (const cohortId of applicability.includeCohortIds ?? []) {
+    const parentArmId = cohortById.get(cohortId)?.armId;
+    if (parentArmId === undefined) continue;
+    if (
+      applicability.includeArmIds !== undefined &&
+      !applicability.includeArmIds.includes(parentArmId)
+    ) {
+      messages.push(
+        `Cohort "${cohortId}" is nested under arm "${parentArmId}", which is not in includeArmIds.`
+      );
+    }
+    if (
+      applicability.excludeArmIds !== undefined &&
+      applicability.excludeArmIds.includes(parentArmId)
+    ) {
+      messages.push(
+        `Cohort "${cohortId}" is nested under arm "${parentArmId}", which is in excludeArmIds.`
+      );
+    }
+  }
+  return messages;
+}
+
 function detectUnresolvedPredicates(
   populations: PopulationCatalog,
-  scheduleRules: ScheduleRule[],
-  armIds: Set<string>,
-  cohortIds: Set<string>
+  scheduleRules: ScheduleRule[]
 ): UnresolvedRule[] {
   const detected: UnresolvedRule[] = [];
+  const armIds = new Set(populations.arms.map((arm) => arm.id));
+  const cohortIds = new Set(populations.cohorts.map((cohort) => cohort.id));
+  const cohortById = new Map(populations.cohorts.map((cohort) => [cohort.id, cohort]));
   const memberships: PopulationMembership[] = populations.allocations.map((row) =>
     row.cohortId !== undefined ? { armId: row.armId, cohortId: row.cohortId } : { armId: row.armId }
   );
@@ -826,6 +850,9 @@ function detectUnresolvedPredicates(
         "conflicting_statements",
         `Include and exclude lists both contain: ${overlaps.join(", ")}.`
       );
+    }
+    for (const message of nestedCohortArmConflicts(applicability, cohortById)) {
+      push(ruleId, "conflicting_statements", message);
     }
     for (const id of [
       ...(applicability.includeArmIds ?? []),
