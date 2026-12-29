@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isPathEdited } from "../diffStudy";
+import { buildMockLabManualExtraction } from "../fictionalExtractionDemo";
 import {
   countOpenFlags,
   fieldElementIdFromPath,
@@ -12,6 +13,7 @@ import {
   visitIndexFromPath,
 } from "../flagHandling";
 import type { UncertainField } from "../extraction";
+import { addVisit, applyDraftUpdate, parseDraftRecord, removeVisit } from "../reviewDraft";
 
 const visitFlag: UncertainField = {
   path: "study.visits",
@@ -176,6 +178,38 @@ describe("flagHandling", () => {
     expect(
       isFlagCorrected("visits[0].dayOffset", ["visits[0].dayOffset"], original, renamedAndEdited)
     ).toBe(true);
+  });
+
+  it("does not treat removing a flagged visit and adding another as correcting that flag", () => {
+    const extraction = buildMockLabManualExtraction({
+      subjectCount: 40,
+      siteCount: 4,
+      startDate: "2027-03-01",
+      enrollmentWeeks: 12,
+      screeningFailureRate: 0.1,
+      dropoutRate: 0.1,
+    });
+    const original = extraction.studyDraft;
+    const nextText = applyDraftUpdate(JSON.stringify(original), (draft) => {
+      removeVisit(draft, 0);
+      addVisit(draft);
+    });
+    expect(nextText).not.toBeNull();
+    const current = parseDraftRecord(nextText as string);
+    expect(current).not.toBeNull();
+    const visits = (current as { visits: Array<{ id: string; dayOffset: number }> }).visits;
+    expect(visits.map((visit) => visit.id)).toEqual(["W1D1", "W12", "V3"]);
+    expect(visits[0].dayOffset).toBe(1);
+    expect(isFlagCorrected("visits[0].dayOffset", [], original, current)).toBe(false);
+    expect(isFlagCorrected("visits[0].id", [], original, current)).toBe(false);
+    expect(
+      isFlagCorrected(
+        "visits[2].collections[0].routing.aliquots[0].stabilityHoursOverride",
+        [],
+        original,
+        current
+      )
+    ).toBe(false);
   });
 
   it("keeps a collection flag on the original tubeCode across add/remove of other collections", () => {

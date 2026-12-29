@@ -63,17 +63,37 @@ function jsonEqual(a: unknown, b: unknown): boolean {
 }
 
 /**
+ * Same-index fallback after an identity rename: the candidate is only trusted
+ * when every field except the identity key (and the flagged continuation, if
+ * any) still matches. Removing a visit and adding another restores length, but
+ * the new occupant is a different entity.
+ */
+function isPlausibleIdentityRename(
+  origItem: Record<string, unknown>,
+  candidate: Record<string, unknown>,
+  identityField: "id" | "code",
+  flaggedContinuationKey: string | undefined
+): boolean {
+  const keys = new Set([...Object.keys(origItem), ...Object.keys(candidate)]);
+  keys.delete(identityField);
+  if (flaggedContinuationKey) keys.delete(flaggedContinuationKey);
+  return [...keys].every((k) => jsonEqual(origItem[k], candidate[k]));
+}
+
+/**
  * Find the current item that corresponds to `origArr[index]`.
  * Visits/aliquots/tube types match by `id`/`code`, then same index when
- * length is unchanged (in-place rename). Collections stay on the original
- * slot: same index if the array was not spliced (including a tubeCode edit),
- * or same index still holding the original tubeCode after an add.
+ * length is unchanged and the slot still looks like an in-place rename.
+ * Collections stay on the original slot: same index if the array was not
+ * spliced (including a tubeCode edit), or same index still holding the
+ * original tubeCode after an add.
  */
 function matchArrayItem(
   arrayKey: string,
   origArr: readonly unknown[],
   curArr: readonly unknown[],
-  index: number
+  index: number,
+  flaggedContinuationKey: string | undefined
 ): { orig: unknown; cur: unknown } | null {
   const origItem = origArr[index];
   if (origItem === undefined) return null;
@@ -83,8 +103,11 @@ function matchArrayItem(
     const id = origItem[field];
     const match = curArr.find((item) => isRecord(item) && item[field] === id);
     if (match !== undefined) return { orig: origItem, cur: match };
-    if (origArr.length === curArr.length && curArr[index] !== undefined) {
-      return { orig: origItem, cur: curArr[index] };
+    if (origArr.length === curArr.length && isRecord(curArr[index])) {
+      const candidate = curArr[index];
+      if (isPlausibleIdentityRename(origItem, candidate, field, flaggedContinuationKey)) {
+        return { orig: origItem, cur: candidate };
+      }
     }
     return null;
   }
@@ -130,7 +153,9 @@ function currentValueForFlagPath(
       const origArr = orig[seg.key];
       const curArr = cur[seg.key];
       if (!Array.isArray(origArr) || !Array.isArray(curArr)) return { found: false };
-      const matched = matchArrayItem(seg.key, origArr, curArr, next.index);
+      const afterIndex = segs[i + 2];
+      const flaggedContinuationKey = afterIndex?.kind === "key" ? afterIndex.key : undefined;
+      const matched = matchArrayItem(seg.key, origArr, curArr, next.index, flaggedContinuationKey);
       if (!matched) return { found: false };
       orig = matched.orig;
       cur = matched.cur;
@@ -180,6 +205,7 @@ function originalValueForFlagPath(
  * add/remove/reorder do not count. When original and current drafts are
  * provided, matching is by visit/aliquot `id`, tube `code`, or the original
  * collection slot so a splice cannot mark a later index's leaf as corrected.
+ * An identity-keyed same-index fallback is only a rename, not a replacement.
  */
 export function isFlagCorrected(
   flagPath: string,
