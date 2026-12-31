@@ -21,15 +21,7 @@
 - Never add a license file; this repository is private and unlicensed.
 - No temporary or workaround cloud resources (gists, preview deployments, buckets, extra branches).
 
-## UI & accessibility house rules
-
-- Load and apply `web-interface-guidelines` and `make-interfaces-feel-better` on every UI PR, and note both in the PR body.
-- Light theme only, plain CSS, system fonts (no paid fonts), no new motion libraries, no emojis in UI copy.
-- Sentence case for headings, buttons, and labels.
-- Mobile tap targets at least 44×44 px; form inputs at least 16 px font size; never disable browser zoom.
-- Use `font-variant-numeric: tabular-nums` for numeric readouts, counts, percentages, and tables.
-- Colorblind-safe chart palette with text/icon redundancy (never color-only status cues) and a table alternative for chart data.
-- Honor `prefers-reduced-motion`.
+UI & accessibility house rules are in [DESIGN.md](DESIGN.md). Before any UI work, read DESIGN.md and apply the web-interface-guidelines and make-interfaces-feel-better skills; note both in the PR body.
 
 ## AI extraction guardrails
 
