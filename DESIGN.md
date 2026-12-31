@@ -206,3 +206,10 @@ The active segmented button has a separate shadow, `0 1px 2px rgba(15, 23, 42, 0
 Chosen reference: **Not chosen yet (Mike's decision)**.
 
 The repository does not currently link to another external visual reference.
+
+## External references
+
+Refero Styles suggestions from Researcher, relayed by Product Lead, Dec 30, 2026. These are candidates waiting for Mike's pick. Use them only as visual references; don't copy tokens, values or other details from them.
+
+- Dub: https://styles.refero.design/style/b0d80806-b724-4ed1-a1d1-074edd3c9bc9 (moderate fit; provisional because it wasn't viewed live)
+- Graphy: https://styles.refero.design/style/7f9eabb2-3f76-477d-849f-e868e698f421 (runner-up)
