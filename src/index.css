@@ -1524,7 +1524,8 @@ body {
   }
 
   .seg-btn,
-  .btn-sm {
+  .btn-sm,
+  .details-summary {
     min-height: 44px;
   }
 }
