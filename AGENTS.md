@@ -2,7 +2,7 @@
 
 ## Project overview
 
-**Kit Forecast** is a clinical trial sample forecasting and Monte Carlo logistics simulator built with Vite, React, TypeScript, plain CSS, and a stateless Node.js Vercel Function (`/api/extract-study`) for AI-assisted lab manual extraction from PDF, Word `.docx`, and plain text. It uses synthetic or non-confidential documents only (no real patient data, no employer-confidential data, separate Neon Free Postgres project for daily usage counters only, no upload storage or logging). Private hosting targets **Vercel Hobby** (project `kit-forecast` in team `michaelvaldes07-8585`, manual deployments only, Vercel Authentication set to All Deployments).
+**Kit Forecast** is a clinical trial sample forecasting and Monte Carlo logistics simulator built with Vite, React, TypeScript, plain CSS, and a stateless Node.js Vercel Function (`/api/extract-study`) for AI-assisted lab manual extraction from PDF, Word `.docx`, and plain text. It uses synthetic or non-confidential documents only (no real patient data, no employer-confidential data, separate Neon Free Postgres project for daily usage counters only, no upload storage or logging). Private hosting targets **Vercel Hobby** (project `kit-forecast` in team `michaelvaldes07-8585`, Vercel Authentication set to All Deployments, automated production deploys on PR creation/updates via `.github/workflows/deploy-vercel-prod.yml`).
 
 ## Architecture
 
