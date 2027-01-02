@@ -26,7 +26,7 @@ export function Header({
 }: HeaderProps) {
   return (
     <>
-      <header className="app-header">
+      <header className={stage === "setup" ? "app-header is-entry-hero" : "app-header"}>
         <div className="app-header-inner">
           <div className="app-header-main">
             <div className="brand-lockup">
@@ -116,7 +116,7 @@ export function Header({
         </div>
       </header>
 
-      <div className="planning-notice-wrap">
+      <div className={stage === "setup" ? "planning-notice-wrap is-entry-hero" : "planning-notice-wrap"}>
         <p className="planning-notice">
           Planning estimates from synthetic data and user-set loss assumptions. Not a validated system and not for regulated use.
         </p>

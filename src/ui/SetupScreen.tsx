@@ -402,10 +402,14 @@ export function SetupScreen({
   return (
     <div className="setup-stage">
       <div className="stage-stepper" aria-label="Workflow steps">
-        <span className="step-pill is-current">1. Upload &amp; enrollment setup</span>
-        <span className="step-sep" aria-hidden="true">→</span>
-        <span className="step-pill">Review extracted plan</span>
-        <span className="step-sep" aria-hidden="true">→</span>
+        <span className="step-item">
+          <span className="step-pill is-current">1. Upload &amp; enrollment setup</span>
+          <span className="step-sep" aria-hidden="true">→</span>
+        </span>
+        <span className="step-item">
+          <span className="step-pill">Review extracted plan</span>
+          <span className="step-sep" aria-hidden="true">→</span>
+        </span>
         <span className="step-pill">2. Interactive simulator</span>
       </div>
 
