@@ -419,6 +419,227 @@ export function tubeTypeIndexFromPath(path: string): number | null {
   return Number.isInteger(index) ? index : null;
 }
 
+function resolveArrayItemIndex(
+  arrayKey: string,
+  origArr: unknown,
+  curArr: unknown,
+  origIndex: number,
+  continuationKey: string | undefined
+): number | null {
+  if (!Array.isArray(origArr) || !Array.isArray(curArr)) return null;
+  const origItem = origArr[origIndex];
+  if (origItem === undefined) return null;
+
+  const field = identityFieldForArrayKey(arrayKey);
+  if (field && isRecord(origItem) && typeof origItem[field] === "string" && origItem[field]) {
+    const id = origItem[field];
+    const idx = curArr.findIndex((item) => isRecord(item) && item[field] === id);
+    if (idx >= 0) return idx;
+    if (origArr.length === curArr.length && isRecord(curArr[origIndex])) {
+      const candidate = curArr[origIndex];
+      if (isPlausibleIdentityRename(origItem, candidate, field, continuationKey)) {
+        return origIndex;
+      }
+    }
+    return null;
+  }
+
+  return origIndex < curArr.length ? origIndex : null;
+}
+
+function sectionElementIdForTarget(target: FlagEditorTarget): string {
+  if (target === "populations") return "review-populations";
+  if (target === "unresolved") return "review-unresolved";
+  if (target === "visits") return "review-visits";
+  if (target === "tubeTypes") return "review-tube-types";
+  return "review-json-textarea";
+}
+
+export interface ResolvedJumpTarget {
+  target: FlagEditorTarget;
+  elementId: string;
+  highlightVisitIndex: number | null;
+  highlightTubeIndex: number | null;
+}
+
+/**
+ * Resolve the DOM id and highlight index for a flag path against the current
+ * edited draft so adding/removing visits or tube types does not jump to the
+ * wrong slot. Falls back to the section heading when the entity was removed.
+ */
+export function resolveJumpTarget(
+  flagPath: string,
+  originalDraft?: unknown,
+  currentDraft?: unknown
+): ResolvedJumpTarget {
+  const target = flagEditorTarget(flagPath);
+  const normalized = normalizeStudyPath(flagPath);
+
+  if (!isRecord(originalDraft) || !isRecord(currentDraft)) {
+    const visitIndex = visitIndexFromPath(flagPath);
+    const tubeIndex = tubeTypeIndexFromPath(flagPath);
+    return {
+      target,
+      elementId:
+        fieldElementIdFromPath(flagPath) ??
+        (target === "visits" && visitIndex !== null
+          ? `review-visit-${visitIndex}`
+          : target === "tubeTypes" && tubeIndex !== null
+            ? `review-tube-${tubeIndex}`
+            : sectionElementIdForTarget(target)),
+      highlightVisitIndex: target === "visits" ? visitIndex : null,
+      highlightTubeIndex: target === "tubeTypes" ? tubeIndex : null,
+    };
+  }
+
+  const visitMatch = normalized.match(
+    /^(visits|scheduleRules)\[(\d+)\](?:\.collections\[(\d+)\](?:\.routing\.aliquots\[(\d+)\])?)?(?:\.(.+))?$/
+  );
+  if (visitMatch) {
+    const arrayKey = visitMatch[1];
+    const origVisitIdx = Number(visitMatch[2]);
+    const origColIdx = visitMatch[3] !== undefined ? Number(visitMatch[3]) : null;
+    const origAqIdx = visitMatch[4] !== undefined ? Number(visitMatch[4]) : null;
+    const rest = visitMatch[5];
+    const continuationKey =
+      origColIdx === null && rest ? rest.split(".")[0] : undefined;
+
+    const curVisitIdx = resolveArrayItemIndex(
+      arrayKey,
+      originalDraft[arrayKey],
+      currentDraft[arrayKey],
+      origVisitIdx,
+      continuationKey
+    );
+    if (curVisitIdx === null) {
+      return {
+        target,
+        elementId: "review-visits",
+        highlightVisitIndex: null,
+        highlightTubeIndex: null,
+      };
+    }
+
+    let rewritten = normalized.replace(
+      new RegExp(`^${arrayKey}\\[${origVisitIdx}\\]`),
+      `${arrayKey}[${curVisitIdx}]`
+    );
+
+    if (origColIdx !== null && origAqIdx !== null) {
+      const origVisits = originalDraft[arrayKey];
+      const curVisits = currentDraft[arrayKey];
+      const origVisit = Array.isArray(origVisits) ? origVisits[origVisitIdx] : undefined;
+      const curVisit = Array.isArray(curVisits) ? curVisits[curVisitIdx] : undefined;
+      const origCol =
+        isRecord(origVisit) && Array.isArray(origVisit.collections)
+          ? origVisit.collections[origColIdx]
+          : undefined;
+      const curCol =
+        isRecord(curVisit) && Array.isArray(curVisit.collections)
+          ? curVisit.collections[origColIdx]
+          : undefined;
+      const origAliquots =
+        isRecord(origCol) && isRecord(origCol.routing) ? origCol.routing.aliquots : undefined;
+      const curAliquots =
+        isRecord(curCol) && isRecord(curCol.routing) ? curCol.routing.aliquots : undefined;
+      const curAqIdx = resolveArrayItemIndex(
+        "aliquots",
+        origAliquots,
+        curAliquots,
+        origAqIdx,
+        rest?.split(".")[0]
+      );
+      if (curAqIdx === null) {
+        return {
+          target,
+          elementId: `review-visit-${curVisitIdx}`,
+          highlightVisitIndex: curVisitIdx,
+          highlightTubeIndex: null,
+        };
+      }
+      rewritten = rewritten.replace(
+        `.routing.aliquots[${origAqIdx}]`,
+        `.routing.aliquots[${curAqIdx}]`
+      );
+    }
+
+    return {
+      target,
+      elementId: fieldElementIdFromPath(rewritten) ?? `review-visit-${curVisitIdx}`,
+      highlightVisitIndex: curVisitIdx,
+      highlightTubeIndex: null,
+    };
+  }
+
+  const tubeMatch = normalized.match(/^tubeTypes\[(\d+)\](?:\.(.+))?$/);
+  if (tubeMatch) {
+    const origTubeIdx = Number(tubeMatch[1]);
+    const continuationKey = tubeMatch[2]?.split(".")[0];
+    const curTubeIdx = resolveArrayItemIndex(
+      "tubeTypes",
+      originalDraft.tubeTypes,
+      currentDraft.tubeTypes,
+      origTubeIdx,
+      continuationKey
+    );
+    if (curTubeIdx === null) {
+      return {
+        target,
+        elementId: "review-tube-types",
+        highlightVisitIndex: null,
+        highlightTubeIndex: null,
+      };
+    }
+    const rewritten = normalized.replace(`tubeTypes[${origTubeIdx}]`, `tubeTypes[${curTubeIdx}]`);
+    return {
+      target,
+      elementId: fieldElementIdFromPath(rewritten) ?? `review-tube-${curTubeIdx}`,
+      highlightVisitIndex: null,
+      highlightTubeIndex: curTubeIdx,
+    };
+  }
+
+  const popMatch = normalized.match(/^populations\.(arms|cohorts)\[(\d+)\](?:\.(.+))?$/);
+  if (popMatch) {
+    const subKey = popMatch[1];
+    const origIdx = Number(popMatch[2]);
+    const origPop = isRecord(originalDraft.populations) ? originalDraft.populations : undefined;
+    const curPop = isRecord(currentDraft.populations) ? currentDraft.populations : undefined;
+    const curIdx = resolveArrayItemIndex(
+      subKey,
+      origPop?.[subKey],
+      curPop?.[subKey],
+      origIdx,
+      popMatch[3]?.split(".")[0]
+    );
+    if (curIdx === null) {
+      return {
+        target,
+        elementId: "review-populations",
+        highlightVisitIndex: null,
+        highlightTubeIndex: null,
+      };
+    }
+    const rewritten = normalized.replace(
+      `populations.${subKey}[${origIdx}]`,
+      `populations.${subKey}[${curIdx}]`
+    );
+    return {
+      target,
+      elementId: fieldElementIdFromPath(rewritten) ?? "review-populations",
+      highlightVisitIndex: null,
+      highlightTubeIndex: null,
+    };
+  }
+
+  return {
+    target,
+    elementId: fieldElementIdFromPath(flagPath) ?? sectionElementIdForTarget(target),
+    highlightVisitIndex: null,
+    highlightTubeIndex: null,
+  };
+}
+
 export function countOpenFlags(
   flags: readonly UncertainField[],
   editedPaths: readonly string[],

@@ -4,6 +4,7 @@ import { runMonteCarloSimulation } from "./engine/simulation";
 import type { StudyExtractionResult } from "./study/extraction";
 import fictionalStudyRaw from "./study/fictionalStudy.json";
 import { asStudyPlanV1, parseStudy } from "./study/parseStudy";
+import type { StudyPlanV2 } from "./study/schemaV2";
 import type { EnrollmentParams, LossAssumptions, StudyPlan } from "./study/types";
 import { ControlsDrawer } from "./ui/ControlsDrawer";
 import { DestinationTable } from "./ui/DestinationTable";
@@ -44,7 +45,7 @@ export function App() {
   const [pendingExtraction, setPendingExtraction] = useState<StudyExtractionResult | null>(null);
   const [editedFieldPaths, setEditedFieldPaths] = useState<string[]>([]);
 
-  const [study, setStudy] = useState<StudyPlan>(BUNDLED_STUDY);
+  const [study, setStudy] = useState<StudyPlan | StudyPlanV2>(BUNDLED_STUDY);
   const [enrollment, setEnrollment] = useState<EnrollmentParams>(BUNDLED_STUDY.defaultEnrollment);
   const [assumptions, setAssumptions] = useState<LossAssumptions>(BUNDLED_STUDY.defaultAssumptions);
 
@@ -175,7 +176,11 @@ export function App() {
   }, [timeLapseExpanded]);
 
   const enterSimulator = useCallback(
-    (nextStudy: StudyPlan, keepCurrentEnrollment: boolean, nextEditedPaths: string[] = []) => {
+    (
+      nextStudy: StudyPlan | StudyPlanV2,
+      keepCurrentEnrollment: boolean,
+      nextEditedPaths: string[] = []
+    ) => {
       setStudy(nextStudy);
       setEditedFieldPaths(nextEditedPaths);
       if (!keepCurrentEnrollment) {
@@ -196,7 +201,7 @@ export function App() {
   );
 
   const handleApplyStudyFromModal = useCallback(
-    (nextStudy: StudyPlan) => {
+    (nextStudy: StudyPlan | StudyPlanV2) => {
       enterSimulator(nextStudy, false);
     },
     [enterSimulator]

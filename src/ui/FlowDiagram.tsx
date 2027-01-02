@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import type { RepresentativeTrace } from "../engine/simulation";
+import type { StudyPlanV2 } from "../study/schemaV2";
 import type { StudyPlan } from "../study/types";
 import { formatInt } from "./format";
 import { LOSS_COLOR, USABLE_COLOR, seriesColorForIndex } from "./palette";
@@ -7,7 +8,7 @@ import { DEFAULT_POPULATION_SCOPE, type PopulationScope } from "./populationFilt
 import { computePopulationFlowStats } from "./populationFlow";
 
 interface FlowDiagramProps {
-  study: StudyPlan;
+  study: StudyPlan | StudyPlanV2;
   trace: RepresentativeTrace;
   currentWeekIndex: number;
   cumulativeMode: boolean;

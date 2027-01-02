@@ -239,10 +239,8 @@ export function parseStudyJsonText(rawText: string): ParseStudyResult {
 }
 
 /**
- * Runtime consumers (forecast, Review gate, JSON upload into the simulator)
- * still require schemaVersion 1. Valid v2 JSON is reported as a field-path
- * error instead of being loaded into the v1 engine. Extraction may return a
- * v2 studyDraft; validStudy stays null until the population-aware engine.
+ * Narrow a ParseStudyResult to schemaVersion 1 for v1-only helpers and tests.
+ * The simulator, JSON upload, editor modal, and Review gate also accept schemaVersion 2.
  */
 export function asStudyPlanV1(
   result: ParseStudyResult

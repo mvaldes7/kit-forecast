@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ForecastResult } from "../engine/forecast";
+import type { StudyPlanV2 } from "../study/schemaV2";
 import type { StudyPlan } from "../study/types";
 import { formatInt, formatShortUtcDate } from "./format";
 import { seriesColorForIndex } from "./palette";
@@ -24,7 +25,7 @@ import {
 export type { TimelineGroupMode };
 
 interface WeeklyTimelineProps {
-  study: StudyPlan;
+  study: StudyPlan | StudyPlanV2;
   forecast: ForecastResult;
   groupMode: TimelineGroupMode;
   selectedSite: string;
