@@ -12,7 +12,7 @@ Product name: **Kit Forecast** (chosen by Mike Dec 27, 2026; repository name is 
 
 Kit Forecast is a sample forecasting and simulation tool for clinical trial logistics. A study team loads a study's sample plan (visits, tube codes, storage rules and routing), enters its enrollment plan, and sees how many samples will be collected, when, of which tube codes, and where they are headed. It then runs a seeded Monte Carlo simulation that follows samples from collection at the site through processing, storage, shipping and receipt at every planned destination, and shows how many usable samples each destination is likely to receive, as a median and a range.
 
-The first version shipped with a fictional study in structured JSON (`AURORA-301`). Version 2 adds a two-stage workflow with AI extraction of lab manual PDFs via a stateless Node.js Vercel Function (`/api/extract-study`) calling Google Gemini (`gemini-3.5-flash-lite`), followed by user review with source page citations before running the browser-side simulation (replacing an initial Cloudflare Worker prototype to avoid Cloudflare Workers Free's 10 ms CPU limit).
+The first version shipped with a fictional study in structured JSON (`AURORA-301`). Version 2 adds a two-stage workflow with AI extraction of lab manual PDFs via a stateless Node.js Vercel Function (`/api/extract-study`) calling Google Gemini (`gemini-3.5-flash-lite`), followed by user review with source page citations before running the browser-side simulation (replacing an initial Cloudflare Worker prototype to avoid Cloudflare Workers Free's 10 ms CPU limit), as well as multi-arm and cohort-aware forecasting (`schemaVersion: 2`; see [`docs/multi-arm-forecasting.md`](multi-arm-forecasting.md)).
 
 ## 2. Why this project
 
