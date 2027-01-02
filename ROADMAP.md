@@ -166,7 +166,7 @@ Items marked **Proposed** are ideas that Mike has not decided on yet.
 | M8-5 | Implement population-aware enrollment and visit generation, including shared plus arm/cohort-specific collections and arm-specific dropout/screening assumptions where supplied | Forecast engine | Done |
 | M8-6 | Extend seeded Monte Carlo to retain population labels through tube, aliquot, shipment, loss, and destination receipt; aggregate iteration-level outcomes correctly | Simulation | Done |
 | M8-7 | Add combined, arm, cohort, and arm-by-cohort forecast selectors; stacked weekly demand, arm overlays, and tabular accessible equivalents | Forecast UI | Done |
-| M8-8 | Add population-aware sample-flow view with shared upstream collection nodes and downstream arm/rule-specific branches; preserve physical lineage and prevent duplicated shared flows | Flow visualization | Planned |
+| M8-8 | Add population-aware sample-flow view with shared upstream collection nodes and downstream arm/rule-specific branches; preserve physical lineage and prevent duplicated shared flows | Flow visualization | Done |
 | M8-9 | Build synthetic multi-arm regression fixtures (including shared visits, unequal allocation, arm-specific PK, cohort-only collections, screen failures, dropouts, splits, and conflicting rules) and compare v1 outputs for no-regression | QA / fixtures | Planned |
 | M8-10 | Document limitations, migration, population semantics, forecast aggregation, and synthetic-only validation boundary | Docs | Planned |
 
