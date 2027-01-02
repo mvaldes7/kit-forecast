@@ -49,7 +49,7 @@ Status colors stay as they are because they already pass AA and carry written la
 
 ## Typography (target)
 
-- **Family:** Inter for all UI text, with the current system stack as fallback: `Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif`. The repo loads no web fonts today, and this preview adds none, so Inter shows only where it is installed. Self-hosting Inter (SIL Open Font License) is a follow-up.
+- **Family:** Inter for all UI text, with the current system stack as fallback. Inter is self-hosted through the `@fontsource-variable/inter` npm package (OFL-1.1 font files), imported once in `src/main.tsx`. The bundled font family is `"Inter Variable"`, which comes first in `--font-sans`, followed by `Inter` and the existing system stack: `-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif`.
 - **Monospace:** the current system monospace stack for identifiers, study codes, tube codes, and the JSON editor.
 - **Weights:** 400 body, 500 emphasis, buttons, and headings, 600 only for small labels that need it. Headings drop from 700 to 500.
 - **Scale:**
@@ -158,7 +158,7 @@ Other requirements:
 - First preview (head `78be262`): the entry screen header, planning notice, and step pills only. That was too subtle, because nothing below the header changed.
 - Second pass: the target tokens are now the global values.
   - Palette: `--bg-page` `#fafafa`, `--bg-subtle` `#f5f5f5`, `--bg-selected` `#eff6ff`, text `#171717` / `#525252` / `#666666`, accent `#2563eb`, borders `#e5e5e5` / `#d4d4d4`.
-  - Type: `--font-sans` starts with Inter, with the existing system stack as fallback. No web font is loaded, as before. Card titles, KPI values, and table headers use weight 500.
+  - Type: `--font-sans` starts with the bundled Inter, with the existing system stack as fallback. Inter is self-hosted through `@fontsource-variable/inter` as `"Inter Variable"`. Card titles, KPI values, and table headers use weight 500.
   - Radii: cards 12px (`--radius-outer`), 8px (`--radius-inner`), inputs 6px (`--radius-sm`).
   - Cards, KPI cards, and the playback bar use a 1px `#e5e5e5` edge instead of layered shadows.
   - Buttons are pill-shaped: near-black filled primary (`--action`), hairline secondary, ghost.
@@ -171,7 +171,6 @@ Other requirements:
 
 **Follow-ups, after Mike reviews the preview:**
 
-- Self-host Inter.
 - Apply the 1200px content width and any denser table spacing from the Dub target.
 - Restyle charts further toward the Graphy direction, if Mike wants it.
 - The earlier `--hero-*` preview tokens remain declared but are no longer needed.
