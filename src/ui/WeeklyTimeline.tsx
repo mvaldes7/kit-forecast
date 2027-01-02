@@ -4,6 +4,15 @@ import type { StudyPlan } from "../study/types";
 import { formatInt, formatShortUtcDate } from "./format";
 import { seriesColorForIndex } from "./palette";
 import {
+  buildArmOverlaySeries,
+  buildWeeklyTimelineRows,
+  DEFAULT_POPULATION_SCOPE,
+  isMultiPopulationForecast,
+  scopeSummaryLabel,
+  type PopulationScope,
+  type TimelineGroupMode,
+} from "./populationFilter";
+import {
   TIMELINE_DESKTOP_MIN_SLOT,
   TIMELINE_MOBILE_MIN_SLOT,
   TIMELINE_NARROW_MQ,
@@ -12,13 +21,14 @@ import {
   timelineBarLayout,
 } from "./timelineLayout";
 
-export type TimelineGroupMode = "tube" | "destination";
+export type { TimelineGroupMode };
 
 interface WeeklyTimelineProps {
   study: StudyPlan;
   forecast: ForecastResult;
   groupMode: TimelineGroupMode;
   selectedSite: string;
+  populationScope?: PopulationScope;
   currentWeekIndex: number;
   onChangeGroupMode: (mode: TimelineGroupMode) => void;
   onChangeSite: (site: string) => void;
@@ -30,13 +40,17 @@ export function WeeklyTimeline({
   forecast,
   groupMode,
   selectedSite,
+  populationScope = DEFAULT_POPULATION_SCOPE,
   currentWeekIndex,
   onChangeGroupMode,
   onChangeSite,
   onSelectWeek,
 }: WeeklyTimelineProps) {
   const [viewAsTable, setViewAsTable] = useState(false);
+  const [armChartMode, setArmChartMode] = useState<"stacked" | "overlay">("stacked");
   const [narrowViewport, setNarrowViewport] = useState(false);
+  const multiArm = forecast.arms.length > 1;
+  const multiPop = isMultiPopulationForecast(forecast);
 
   useEffect(() => {
     const mq = window.matchMedia(TIMELINE_NARROW_MQ);
@@ -47,6 +61,14 @@ export function WeeklyTimeline({
   }, []);
 
   const series = useMemo(() => {
+    if (groupMode === "arm") {
+      return forecast.arms.map((arm, idx) => ({
+        id: arm.id,
+        label: arm.name,
+        sublabel: arm.id,
+        color: seriesColorForIndex(idx),
+      }));
+    }
     if (groupMode === "tube") {
       return study.tubeTypes.map((tt, idx) => ({
         id: tt.code,
@@ -61,47 +83,43 @@ export function WeeklyTimeline({
       sublabel: d.name,
       color: seriesColorForIndex(idx),
     }));
-  }, [groupMode, study.tubeTypes, study.destinations]);
+  }, [groupMode, forecast.arms, study.tubeTypes, study.destinations]);
 
-  const rows = useMemo(() => {
-    return forecast.weekly.map((w) => {
-      const counts: Record<string, number> = {};
-      let total = 0;
-      for (const s of series) {
-        let val = 0;
-        if (selectedSite === "all") {
-          val = groupMode === "tube" ? w.byTubeCode[s.id] ?? 0 : w.byDestination[s.id] ?? 0;
-        } else {
-          val =
-            groupMode === "tube"
-              ? w.bySiteTubeCode[selectedSite]?.[s.id] ?? 0
-              : w.bySiteDestination[selectedSite]?.[s.id] ?? 0;
-        }
-        counts[s.id] = val;
-        total += val;
-      }
-      return {
-        weekIndex: w.weekIndex,
-        weekNumber: w.weekNumber,
-        weekStartDate: w.weekStartDate,
-        counts,
-        total,
-      };
-    });
-  }, [forecast.weekly, series, selectedSite, groupMode]);
+  const rows = useMemo(
+    () => buildWeeklyTimelineRows(forecast, series, groupMode, selectedSite, populationScope),
+    [forecast, series, groupMode, selectedSite, populationScope]
+  );
+
+  const overlaySeries = useMemo(
+    () =>
+      groupMode === "arm" && armChartMode === "overlay"
+        ? buildArmOverlaySeries(forecast, selectedSite, populationScope)
+        : [],
+    [groupMode, armChartMode, forecast, selectedSite, populationScope]
+  );
 
   const maxWeekTotal = useMemo(() => {
     let m = 1;
+    if (groupMode === "arm" && armChartMode === "overlay") {
+      for (const s of overlaySeries) {
+        for (const v of s.weeklyCounts) {
+          if (v > m) m = v;
+        }
+      }
+      return m;
+    }
     for (const r of rows) {
       if (r.total > m) m = r.total;
     }
     return m;
-  }, [rows]);
+  }, [rows, groupMode, armChartMode, overlaySeries]);
 
   const unitLabel =
-    groupMode === "tube"
-      ? "Unit: planned original primary tubes (before simulated losses)"
-      : "Unit: planned destination items (split aliquots + direct whole tubes, before simulated losses)";
+    groupMode === "destination"
+      ? "Unit: planned destination items (split aliquots + direct whole tubes, before simulated losses)"
+      : "Unit: planned original primary tubes (before simulated losses)";
+
+  const scopeLabel = multiPop ? ` Scope: ${scopeSummaryLabel(forecast, populationScope)}.` : "";
 
   const chartH = 220;
   const padTop = 18;
@@ -123,7 +141,7 @@ export function WeeklyTimeline({
             Weekly planned collections timeline
           </h2>
           <p className="card-subtitle">
-            {unitLabel}. Whole-study forecast; click any week bar to jump playback.
+            {unitLabel}.{scopeLabel} Click any week bar to jump playback.
           </p>
         </div>
 
@@ -145,7 +163,38 @@ export function WeeklyTimeline({
             >
               By destination
             </button>
+            {multiArm ? (
+              <button
+                type="button"
+                className={`seg-btn ${groupMode === "arm" ? "is-active" : ""}`}
+                aria-pressed={groupMode === "arm"}
+                onClick={() => onChangeGroupMode("arm")}
+              >
+                By arm
+              </button>
+            ) : null}
           </div>
+
+          {groupMode === "arm" && !viewAsTable ? (
+            <div className="segmented-control" role="group" aria-label="Arm chart style">
+              <button
+                type="button"
+                className={`seg-btn ${armChartMode === "stacked" ? "is-active" : ""}`}
+                aria-pressed={armChartMode === "stacked"}
+                onClick={() => setArmChartMode("stacked")}
+              >
+                Stacked
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${armChartMode === "overlay" ? "is-active" : ""}`}
+                aria-pressed={armChartMode === "overlay"}
+                onClick={() => setArmChartMode("overlay")}
+              >
+                Arm overlays
+              </button>
+            </div>
+          ) : null}
 
           <label className="site-filter-label">
             <span className="sr-only">Filter by site</span>
@@ -269,30 +318,43 @@ export function WeeklyTimeline({
                       />
                     ) : null}
 
-                    {series.map((s) => {
-                      const val = row.counts[s.id] ?? 0;
-                      if (val <= 0) return null;
-                      const segH = (val / maxWeekTotal) * plotH;
-                      const y = padTop + plotH - accH - segH;
-                      accH += segH;
-                      return (
-                        <rect
-                          key={s.id}
-                          x={x}
-                          y={y}
-                          width={barW}
-                          height={Math.max(1, segH)}
-                          fill={s.color}
-                          rx="1.5"
-                        >
-                          <title>
-                            {
-                              `Week ${row.weekNumber} (${formatShortUtcDate(row.weekStartDate)}) · ${s.label}: ${formatInt(val)} planned`
-                            }
-                          </title>
-                        </rect>
-                      );
-                    })}
+                    {!(groupMode === "arm" && armChartMode === "overlay")
+                      ? series.map((s) => {
+                          const val = row.counts[s.id] ?? 0;
+                          if (val <= 0) return null;
+                          const segH = (val / maxWeekTotal) * plotH;
+                          const y = padTop + plotH - accH - segH;
+                          accH += segH;
+                          return (
+                            <rect
+                              key={s.id}
+                              x={x}
+                              y={y}
+                              width={barW}
+                              height={Math.max(1, segH)}
+                              fill={s.color}
+                              rx="1.5"
+                            >
+                              <title>
+                                {
+                                  `Week ${row.weekNumber} (${formatShortUtcDate(row.weekStartDate)}) · ${s.label}: ${formatInt(val)} planned`
+                                }
+                              </title>
+                            </rect>
+                          );
+                        })
+                      : null}
+
+                    {groupMode === "arm" && armChartMode === "stacked" && row.total > 0 ? (
+                      <text
+                        x={x + barW / 2}
+                        y={Math.max(11, padTop + plotH - accH - 4)}
+                        textAnchor="middle"
+                        className="axis-label"
+                      >
+                        {formatInt(row.total)}
+                      </text>
+                    ) : null}
 
                     {isCurrent ||
                     ((rIdx === 0 ||
@@ -311,6 +373,43 @@ export function WeeklyTimeline({
                   </g>
                 );
               })}
+
+              {groupMode === "arm" && armChartMode === "overlay"
+                ? overlaySeries.map((arm) => {
+                    const points = arm.weeklyCounts
+                      .map((val, rIdx) => {
+                        const slotX = padLeft + rIdx * barSlot;
+                        const cx = slotX + barSlot / 2;
+                        const cy = padTop + plotH - (val / maxWeekTotal) * plotH;
+                        return `${cx},${cy}`;
+                      })
+                      .join(" ");
+                    return (
+                      <g key={`overlay-${arm.armId}`} style={{ pointerEvents: "none" }}>
+                        <polyline
+                          fill="none"
+                          stroke={arm.color}
+                          strokeWidth="2.5"
+                          strokeLinejoin="round"
+                          strokeLinecap="round"
+                          points={points}
+                        />
+                        {arm.weeklyCounts.map((val, rIdx) => {
+                          const slotX = padLeft + rIdx * barSlot;
+                          const cx = slotX + barSlot / 2;
+                          const cy = padTop + plotH - (val / maxWeekTotal) * plotH;
+                          return (
+                            <circle key={rIdx} cx={cx} cy={cy} r="3.5" fill={arm.color}>
+                              <title>
+                                {`Week ${rIdx + 1} · ${arm.label}: ${formatInt(val)} planned`}
+                              </title>
+                            </circle>
+                          );
+                        })}
+                      </g>
+                    );
+                  })
+                : null}
             </svg>
           </div>
         </>

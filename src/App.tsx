@@ -13,6 +13,8 @@ import { Header } from "./ui/Header";
 import { InspectorPanel } from "./ui/InspectorPanel";
 import { KpiStrip } from "./ui/KpiStrip";
 import { PlaybackBar } from "./ui/PlaybackBar";
+import { PopulationBreakdown } from "./ui/PopulationBreakdown";
+import { DEFAULT_POPULATION_SCOPE, type PopulationScope } from "./ui/populationFilter";
 import { SetupScreen } from "./ui/SetupScreen";
 import { StudyEditorModal } from "./ui/StudyEditorModal";
 import { TubeCodeYield } from "./ui/TubeCodeYield";
@@ -48,6 +50,7 @@ export function App() {
 
   const [groupMode, setGroupMode] = useState<TimelineGroupMode>("tube");
   const [selectedSite, setSelectedSite] = useState<string>("all");
+  const [populationScope, setPopulationScope] = useState<PopulationScope>(DEFAULT_POPULATION_SCOPE);
   const [selectedDestinationId, setSelectedDestinationId] = useState<string | null>(null);
   const [currentWeekIndex, setCurrentWeekIndex] = useState<number>(0);
   const [cumulativeMode, setCumulativeMode] = useState<boolean>(true);
@@ -180,6 +183,7 @@ export function App() {
       }
       setAssumptions(nextStudy.defaultAssumptions);
       setSelectedSite("all");
+      setPopulationScope(DEFAULT_POPULATION_SCOPE);
       setSelectedDestinationId(null);
       setCurrentWeekIndex(0);
       setIsPlaying(false);
@@ -300,6 +304,13 @@ export function App() {
                 </div>
 
                 <div className="sim-secondary-stack" hidden={timeLapseExpanded}>
+                  <PopulationBreakdown
+                    forecast={forecastResult}
+                    simulation={simulation}
+                    scope={populationScope}
+                    onChangeScope={setPopulationScope}
+                  />
+
                   <WeeklyTimeline
                     study={study}
                     forecast={forecastResult}
@@ -309,6 +320,7 @@ export function App() {
                         ? selectedSite
                         : "all"
                     }
+                    populationScope={populationScope}
                     currentWeekIndex={clampedWeekIndex}
                     onChangeGroupMode={setGroupMode}
                     onChangeSite={setSelectedSite}
