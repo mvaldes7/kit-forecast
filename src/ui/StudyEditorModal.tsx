@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { asStudyPlanV1, parseStudyJsonText } from "../study/parseStudy";
+import { parseStudyJsonText } from "../study/parseStudy";
+import type { StudyPlanV2 } from "../study/schemaV2";
 import {
   MAX_STUDY_UPLOAD_BYTES,
   type StudyPlan,
@@ -8,9 +9,9 @@ import {
 
 interface StudyEditorModalProps {
   open: boolean;
-  currentStudy: StudyPlan;
+  currentStudy: StudyPlan | StudyPlanV2;
   onClose: () => void;
-  onApplyStudy: (study: StudyPlan) => void;
+  onApplyStudy: (study: StudyPlan | StudyPlanV2) => void;
   onResetBundled: () => void;
 }
 
@@ -81,11 +82,24 @@ export function StudyEditorModal({
   if (!open) return null;
 
   const handleValidateAndApply = () => {
-    const res = asStudyPlanV1(parseStudyJsonText(draftText));
+    const res = parseStudyJsonText(draftText);
     if (!res.ok) {
       setErrors(res.errors);
       setStatusMessage(
         `Found ${res.errors.length} validation error${res.errors.length === 1 ? "" : "s"}. The last valid study remains active.`
+      );
+      return;
+    }
+    if (res.schemaVersion === 2 && res.study.unresolvedRules.length > 0) {
+      const unresolvedErrors = res.study.unresolvedRules.map((rule, idx) => ({
+        path: `unresolvedRules[${idx}]`,
+        message: `Unresolved rule "${rule.ruleId}": ${rule.message}`,
+      }));
+      setErrors(unresolvedErrors);
+      setStatusMessage(
+        `Found ${unresolvedErrors.length} unresolved applicability rule${
+          unresolvedErrors.length === 1 ? "" : "s"
+        }. Resolve them before applying.`
       );
       return;
     }
@@ -111,11 +125,22 @@ export function StudyEditorModal({
     }
     const text = await file.text();
     setDraftText(text);
-    const res = asStudyPlanV1(parseStudyJsonText(text));
+    const res = parseStudyJsonText(text);
     if (!res.ok) {
       setErrors(res.errors);
       setStatusMessage(
         `Loaded "${file.name}" with ${res.errors.length} validation error${res.errors.length === 1 ? "" : "s"}. Fix the errors below or cancel to keep the active study.`
+      );
+    } else if (res.schemaVersion === 2 && res.study.unresolvedRules.length > 0) {
+      const unresolvedErrors = res.study.unresolvedRules.map((rule, idx) => ({
+        path: `unresolvedRules[${idx}]`,
+        message: `Unresolved rule "${rule.ruleId}": ${rule.message}`,
+      }));
+      setErrors(unresolvedErrors);
+      setStatusMessage(
+        `Loaded "${file.name}" with ${unresolvedErrors.length} unresolved rule${
+          unresolvedErrors.length === 1 ? "" : "s"
+        }. Resolve them before applying.`
       );
     } else {
       setErrors([]);

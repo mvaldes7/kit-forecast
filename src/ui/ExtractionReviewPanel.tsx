@@ -3,12 +3,10 @@ import { diffStudyValues, isPathEdited } from "../study/diffStudy";
 import type { StudyExtractionResult, UncertainField } from "../study/extraction";
 import {
   countOpenFlags,
-  fieldElementIdFromPath,
   flagEditorTarget,
   flagKey,
   resolveFlagStatus,
-  tubeTypeIndexFromPath,
-  visitIndexFromPath,
+  resolveJumpTarget,
   type FlagStatus,
 } from "../study/flagHandling";
 import { asStudyPlanV1, parseStudyJsonText } from "../study/parseStudy";
@@ -19,7 +17,7 @@ import {
   removeUnresolvedRule,
   unresolvedRuleList,
 } from "../study/reviewDraftV2";
-import type { UnresolvedRule } from "../study/schemaV2";
+import type { StudyPlanV2, UnresolvedRule } from "../study/schemaV2";
 import type { EnrollmentParams, StudyPlan, StudyValidationError } from "../study/types";
 import { ExtractedPlanEditor } from "./ExtractedPlanEditor";
 import { PopulationReviewEditor } from "./PopulationReviewEditor";
@@ -28,7 +26,7 @@ interface ExtractionReviewPanelProps {
   extraction: StudyExtractionResult;
   enrollment: EnrollmentParams;
   onBackToSetup: () => void;
-  onApproveStudy: (study: StudyPlan, editedPaths: string[]) => void;
+  onApproveStudy: (study: StudyPlan | StudyPlanV2, editedPaths: string[]) => void;
 }
 
 function mergeEnrollmentIntoDraft(draft: unknown, enrollment: EnrollmentParams): unknown {
@@ -80,7 +78,6 @@ export function ExtractionReviewPanel({
   const [draftText, setDraftText] = useState<string>(initialText);
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const [acceptedFlagKeys, setAcceptedFlagKeys] = useState<Set<string>>(() => new Set());
-  const [v2Approved, setV2Approved] = useState(false);
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
   const [highlightVisitIndex, setHighlightVisitIndex] = useState<number | null>(null);
   const [highlightTubeIndex, setHighlightTubeIndex] = useState<number | null>(null);
@@ -91,7 +88,6 @@ export function ExtractionReviewPanel({
     setDraftText(initialText);
     setSubmitAttempted(false);
     setAcceptedFlagKeys(new Set());
-    setV2Approved(false);
     setShowDiscardConfirm(false);
     setHighlightVisitIndex(null);
     setHighlightTubeIndex(null);
@@ -151,14 +147,12 @@ export function ExtractionReviewPanel({
 
   const handleDraftChange = (nextText: string) => {
     setDraftText(nextText);
-    setV2Approved(false);
   };
 
   const handlePatch = (updater: (draft: Record<string, unknown>) => void) => {
     const next = applyDraftUpdate(draftText, updater);
     if (next) {
       setDraftText(next);
-      setV2Approved(false);
     }
   };
 
@@ -188,28 +182,13 @@ export function ExtractionReviewPanel({
 
   const handleApprove = () => {
     setSubmitAttempted(true);
+    if (isV2) {
+      if (!v2Parsed || !canApproveV2) return;
+      onApproveStudy(v2Parsed, editedPaths);
+      return;
+    }
     if (!parsed.ok || !canApproveV1) return;
     onApproveStudy(parsed.study, editedPaths);
-  };
-
-  const handleApproveV2 = () => {
-    setSubmitAttempted(true);
-    if (!canApproveV2) return;
-    setV2Approved(true);
-  };
-
-  const handleDownloadV2Json = () => {
-    const blob = new Blob([draftText], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    const code =
-      typeof draftRecord?.studyCode === "string" && draftRecord.studyCode.trim()
-        ? draftRecord.studyCode.trim()
-        : "study-v2";
-    a.href = url;
-    a.download = `${code}-reviewed-v2.json`;
-    a.click();
-    URL.revokeObjectURL(url);
   };
 
   const acceptFlag = (key: string) => {
@@ -241,27 +220,11 @@ export function ExtractionReviewPanel({
   };
 
   const jumpToFlagField = (flag: UncertainField) => {
-    const target = flagEditorTarget(flag.path);
-    const visitIndex = visitIndexFromPath(flag.path);
-    const tubeIndex = tubeTypeIndexFromPath(flag.path);
-    setHighlightVisitIndex(target === "visits" ? visitIndex : null);
-    setHighlightTubeIndex(target === "tubeTypes" ? tubeIndex : null);
+    const resolved = resolveJumpTarget(flag.path, initialDraftObj, currentDraft);
+    setHighlightVisitIndex(resolved.highlightVisitIndex);
+    setHighlightTubeIndex(resolved.highlightTubeIndex);
 
-    const id =
-      fieldElementIdFromPath(flag.path) ??
-      (target === "populations"
-        ? "review-populations"
-        : target === "unresolved"
-          ? "review-unresolved"
-          : target === "visits"
-            ? visitIndex !== null
-              ? `review-visit-${visitIndex}`
-              : "review-visits"
-            : target === "tubeTypes"
-              ? tubeIndex !== null
-                ? `review-tube-${tubeIndex}`
-                : "review-tube-types"
-              : "review-json-textarea");
+    const id = resolved.elementId;
 
     window.requestAnimationFrame(() => {
       const el = document.getElementById(id);
@@ -644,33 +607,18 @@ export function ExtractionReviewPanel({
           </div>
         ) : null}
 
-        {isV2 && v2Approved ? (
-          <div className="v2-approved-banner" role="status" aria-live="polite">
-            <div>
-              <strong>Reviewed StudyPlan v2 approved</strong>
-              <p className="field-hint">
-                Populations, allocations, and applicability rules are verified. Multi-arm simulation
-                is scheduled for M8-5; download the reviewed JSON to keep this approved plan.
-              </p>
-            </div>
-            <button type="button" className="btn btn-secondary" onClick={handleDownloadV2Json}>
-              Download approved v2 JSON
-            </button>
-          </div>
-        ) : null}
-
         <div className="review-footer">
           <p className="field-hint">
             {isV2
               ? !v2Parsed
-                ? "Resolve the schema validation errors above before approving this v2 plan."
+                ? "Resolve the schema validation errors above before running the simulation."
                 : openFlagCount > 0
                   ? "Handle the flagged items above to enable approval."
                   : unresolvedRules.length > 0
-                    ? "Resolve all unresolved population or applicability conditions before approving."
+                    ? "Resolve all unresolved population or applicability conditions before running the simulation."
                     : !populationDiagnostics?.isAllocationBalanced
-                      ? "Reconcile enrollment allocations to match the target total before approving."
-                      : "This StudyPlan v2 draft is ready for approval. The current simulator runs schemaVersion 1 only (multi-arm engine: M8-5)."
+                      ? "Reconcile enrollment allocations to match the target total before running the simulation."
+                      : "Simulation results are only finalized after you approve this reviewed study plan."
               : submitAttempted && !parsed.ok
                 ? "Resolve the schema validation errors above before running the simulation."
                 : hasFlags && openFlagCount > 0
@@ -681,25 +629,14 @@ export function ExtractionReviewPanel({
             <button type="button" className="btn btn-ghost" onClick={handleRequestBack}>
               Cancel
             </button>
-            {isV2 ? (
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={!canApproveV2 || v2Approved}
-                onClick={handleApproveV2}
-              >
-                {v2Approved ? "Approved (v2)" : "Approve reviewed v2 plan"}
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={!canApproveV1}
-                onClick={handleApprove}
-              >
-                Approve &amp; open simulator
-              </button>
-            )}
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={isV2 ? !canApproveV2 : !canApproveV1}
+              onClick={handleApprove}
+            >
+              Approve &amp; open simulator
+            </button>
           </div>
         </div>
       </section>

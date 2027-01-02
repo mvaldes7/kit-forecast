@@ -1,8 +1,9 @@
+import type { StudyPlanV2 } from "../study/schemaV2";
 import type { StudyPlan } from "../study/types";
 
 interface HeaderProps {
   stage: "setup" | "review" | "simulate";
-  study: StudyPlan;
+  study: StudyPlan | StudyPlanV2;
   editedFieldPaths?: string[];
   onGoToSetup: () => void;
   onOpenEditor: () => void;

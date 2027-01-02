@@ -11,7 +11,8 @@ import {
   type StudyExtractionResult,
 } from "../study/extraction";
 import { buildMockLabManualExtraction } from "../study/fictionalExtractionDemo";
-import { asStudyPlanV1, isValidIsoDate, parseStudyJsonText } from "../study/parseStudy";
+import { isValidIsoDate, parseStudyJsonText } from "../study/parseStudy";
+import type { StudyPlanV2 } from "../study/schemaV2";
 import { formatExtractionHttpError } from "./extractErrors";
 import {
   GEMINI_API_TERMS_HREF,
@@ -30,7 +31,7 @@ interface SetupScreenProps {
   enrollment: EnrollmentParams;
   onChangeEnrollment: (patch: Partial<EnrollmentParams>) => void;
   onStartFictionalStudy: () => void;
-  onLoadJsonStudy: (study: StudyPlan) => void;
+  onLoadJsonStudy: (study: StudyPlan | StudyPlanV2) => void;
   onExtractionReady: (result: StudyExtractionResult) => void;
 }
 
@@ -351,11 +352,22 @@ export function SetupScreen({
     }
 
     const text = await file.text();
-    const res = asStudyPlanV1(parseStudyJsonText(text));
+    const res = parseStudyJsonText(text);
     if (!res.ok) {
       setJsonErrors(res.errors);
       setJsonStatus(
         `"${file.name}" has ${res.errors.length} validation error${res.errors.length === 1 ? "" : "s"}.`
+      );
+    } else if (res.schemaVersion === 2 && res.study.unresolvedRules.length > 0) {
+      const unresolvedErrors = res.study.unresolvedRules.map((rule, idx) => ({
+        path: `unresolvedRules[${idx}]`,
+        message: `Unresolved rule "${rule.ruleId}": ${rule.message}`,
+      }));
+      setJsonErrors(unresolvedErrors);
+      setJsonStatus(
+        `"${file.name}" has ${unresolvedErrors.length} unresolved applicability rule${
+          unresolvedErrors.length === 1 ? "" : "s"
+        } and cannot run until resolved.`
       );
     } else {
       cancelInFlightExtraction();

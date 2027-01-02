@@ -1,10 +1,11 @@
 import type { SimulationResult } from "../engine/simulation";
+import type { StudyPlanV2 } from "../study/schemaV2";
 import type { StudyPlan } from "../study/types";
 import { formatInt, formatPct } from "./format";
 import { seriesColorForIndex } from "./palette";
 
 interface DestinationTableProps {
-  study: StudyPlan;
+  study: StudyPlan | StudyPlanV2;
   simulation: SimulationResult;
   totalWeeks: number;
 }

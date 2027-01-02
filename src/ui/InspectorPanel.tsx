@@ -5,11 +5,12 @@ import {
   type TracedPrimaryTube,
   type TracedShipment,
 } from "../engine/simulation";
+import type { StudyPlanV2 } from "../study/schemaV2";
 import { STORAGE_LABELS, type StudyPlan } from "../study/types";
 import { formatFullUtcDate, formatHours, formatInt } from "./format";
 
 interface InspectorPanelProps {
-  study: StudyPlan;
+  study: StudyPlan | StudyPlanV2;
   trace: RepresentativeTrace;
   currentWeekIndex: number;
   selectedDestinationId: string | null;
