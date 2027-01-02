@@ -23,7 +23,30 @@ import {
   tubeTypeList,
   visitList,
 } from "../study/reviewDraft";
+import {
+  addScheduleAliquot,
+  addScheduleCollection,
+  addScheduleRule,
+  canAddScheduleRule,
+  describeApplicability,
+  isV2Draft,
+  readApplicability,
+  readArmOptions,
+  readCohortOptions,
+  removeScheduleAliquot,
+  removeScheduleCollection,
+  removeScheduleRule,
+  scheduleRuleList,
+  setScheduleAliquotField,
+  setScheduleCollectionApplicability,
+  setScheduleCollectionField,
+  setScheduleCollectionRoutingMode,
+  setScheduleDirectDestination,
+  setScheduleRuleApplicability,
+  setScheduleRuleField,
+} from "../study/reviewDraftV2";
 import { STORAGE_LABELS, type StorageCondition } from "../study/types";
+import { ApplicabilityEditor } from "./ApplicabilityEditor";
 
 interface ExtractedPlanEditorProps {
   draft: Record<string, unknown>;
@@ -224,7 +247,10 @@ export function ExtractedPlanEditor({
   highlightTubeIndex,
   onPatch,
 }: ExtractedPlanEditorProps) {
-  const visits = visitList(draft) ?? [];
+  const isV2 = isV2Draft(draft);
+  const visits = (isV2 ? scheduleRuleList(draft) : visitList(draft)) ?? [];
+  const arms = isV2 ? readArmOptions(draft) : [];
+  const cohorts = isV2 ? readCohortOptions(draft) : [];
   const tubes = tubeTypeList(draft) ?? [];
   const destinations = readDestinationOptions(draft);
   const tubeOptions = readTubeTypeOptions(draft);
@@ -361,20 +387,21 @@ export function ExtractedPlanEditor({
       <section id="review-visits" className="review-section" aria-labelledby="review-visits-heading">
         <div className="review-editor-header">
           <h3 id="review-visits-heading" className="review-subheading">
-            Edit extracted visits
+            {isV2 ? "Edit extracted schedule rules & applicability" : "Edit extracted visits"}
           </h3>
           <button
             type="button"
             className="btn btn-secondary"
-            disabled={!canAddVisit(draft)}
-            onClick={() => onPatch((next) => addVisit(next))}
+            disabled={isV2 ? !canAddScheduleRule(draft) : !canAddVisit(draft)}
+            onClick={() => onPatch((next) => (isV2 ? addScheduleRule(next) : addVisit(next)))}
           >
             Add visit
           </button>
         </div>
         <p className="field-hint">
-          Fix visit names, day offsets, tubes, storage, stability, and routing when extraction got
-          them wrong. Live schema validation still applies before approval.
+          Fix visit names, day offsets, tubes, storage, stability, routing
+          {isV2 ? ", and population applicability" : ""} when extraction got them wrong. Live schema
+          validation still applies before approval.
         </p>
         {visits.length === 0 ? (
           <p className="field-hint">No visits in this draft. Add a visit or edit the JSON.</p>
@@ -382,12 +409,17 @@ export function ExtractedPlanEditor({
           <ul className="visit-editor-list">
             {visits.map((raw, vIdx) => {
               const visit = asRecord(raw);
-              const vPrefix = `visits[${vIdx}]`;
+              const vPrefix = isV2 ? `scheduleRules[${vIdx}]` : `visits[${vIdx}]`;
+              const visitIdKey = isV2 ? "visitId" : "id";
+              const visitNameKey = isV2 ? "visitName" : "name";
               const collections = Array.isArray(visit?.collections) ? visit.collections : [];
+              const canAddCol = isV2 ? collections.length < 30 : canAddCollection(draft, vIdx);
               const screeningValue =
                 typeof visit?.isScreening === "boolean"
                   ? visit.isScreening
                   : typeof visit?.dayOffset === "number" && visit.dayOffset < 0;
+              const visitApp = isV2 ? readApplicability(visit) : undefined;
+              const visitAppBadge = isV2 ? describeApplicability(visitApp, arms, cohorts) : null;
 
               return (
                 <li
@@ -396,15 +428,30 @@ export function ExtractedPlanEditor({
                   className={`visit-editor-card${highlightVisitIndex === vIdx ? " is-highlighted" : ""}`}
                 >
                   <div className="visit-editor-top">
-                    <h4 className="visit-editor-title">
-                      Visit {vIdx + 1}
-                      {readString(visit, "id") ? (
-                        <span className="mono-id" translate="no">
-                          {" "}
-                          ({readString(visit, "id")})
+                    <div className="visit-title-cluster">
+                      <h4 className="visit-editor-title">
+                        Visit {vIdx + 1}
+                        {readString(visit, visitIdKey) ? (
+                          <span className="mono-id" translate="no">
+                            {" "}
+                            ({readString(visit, visitIdKey)})
+                          </span>
+                        ) : null}
+                      </h4>
+                      {visitAppBadge ? (
+                        <span
+                          className={
+                            visitAppBadge.kind === "unresolved"
+                              ? "status-chip status-warn"
+                              : visitAppBadge.kind === "scoped"
+                                ? "badge badge-accent"
+                                : "badge badge-neutral"
+                          }
+                        >
+                          {visitAppBadge.label}
                         </span>
                       ) : null}
-                    </h4>
+                    </div>
                     {pendingRemoveVisit === vIdx ? (
                       <div className="confirm-inline" role="group" aria-label="Confirm remove visit">
                         <span>Remove this visit?</span>
@@ -419,7 +466,9 @@ export function ExtractedPlanEditor({
                           type="button"
                           className="btn btn-primary"
                           onClick={() => {
-                            onPatch((next) => removeVisit(next, vIdx));
+                            onPatch((next) =>
+                              isV2 ? removeScheduleRule(next, vIdx) : removeVisit(next, vIdx)
+                            );
                             setPendingRemoveVisit(null);
                           }}
                         >
@@ -441,33 +490,43 @@ export function ExtractedPlanEditor({
                   <div className="visit-editor-fields">
                     <div className="field-group">
                       <label htmlFor={`review-visit-${vIdx}-id`} className="field-label">
-                        Visit id <EditedTag show={isPathEdited(`${vPrefix}.id`, editedPaths)} />
+                        Visit id{" "}
+                        <EditedTag show={isPathEdited(`${vPrefix}.${visitIdKey}`, editedPaths)} />
                       </label>
                       <input
                         id={`review-visit-${vIdx}-id`}
                         name={`review-visit-${vIdx}-id`}
                         className="text-input"
-                        value={readString(visit, "id")}
+                        value={readString(visit, visitIdKey)}
                         spellCheck={false}
                         autoComplete="off"
                         translate="no"
                         onChange={(e) =>
-                          onPatch((next) => setVisitField(next, vIdx, "id", e.target.value))
+                          onPatch((next) =>
+                            isV2
+                              ? setScheduleRuleField(next, vIdx, "visitId", e.target.value)
+                              : setVisitField(next, vIdx, "id", e.target.value)
+                          )
                         }
                       />
                     </div>
                     <div className="field-group">
                       <label htmlFor={`review-visit-${vIdx}-name`} className="field-label">
-                        Visit name <EditedTag show={isPathEdited(`${vPrefix}.name`, editedPaths)} />
+                        Visit name{" "}
+                        <EditedTag show={isPathEdited(`${vPrefix}.${visitNameKey}`, editedPaths)} />
                       </label>
                       <input
                         id={`review-visit-${vIdx}-name`}
                         name={`review-visit-${vIdx}-name`}
                         className="text-input"
-                        value={readString(visit, "name")}
+                        value={readString(visit, visitNameKey)}
                         autoComplete="off"
                         onChange={(e) =>
-                          onPatch((next) => setVisitField(next, vIdx, "name", e.target.value))
+                          onPatch((next) =>
+                            isV2
+                              ? setScheduleRuleField(next, vIdx, "visitName", e.target.value)
+                              : setVisitField(next, vIdx, "name", e.target.value)
+                          )
                         }
                       />
                     </div>
@@ -479,7 +538,11 @@ export function ExtractedPlanEditor({
                       max={1825}
                       onCommit={(val) => {
                         if (val === undefined) return;
-                        onPatch((next) => setVisitField(next, vIdx, "dayOffset", val));
+                        onPatch((next) =>
+                          isV2
+                            ? setScheduleRuleField(next, vIdx, "dayOffset", val)
+                            : setVisitField(next, vIdx, "dayOffset", val)
+                        );
                       }}
                     />
                     <label className="checkbox-pill" htmlFor={`review-visit-${vIdx}-screening`}>
@@ -490,7 +553,9 @@ export function ExtractedPlanEditor({
                         checked={Boolean(screeningValue)}
                         onChange={(e) =>
                           onPatch((next) =>
-                            setVisitField(next, vIdx, "isScreening", e.target.checked)
+                            isV2
+                              ? setScheduleRuleField(next, vIdx, "isScreening", e.target.checked)
+                              : setVisitField(next, vIdx, "isScreening", e.target.checked)
                           )
                         }
                       />
@@ -501,13 +566,31 @@ export function ExtractedPlanEditor({
                     </label>
                   </div>
 
+                  {isV2 ? (
+                    <ApplicabilityEditor
+                      idPrefix={`review-visit-${vIdx}-applicability`}
+                      editedPath={`${vPrefix}.applicability`}
+                      editedPaths={editedPaths}
+                      applicability={visitApp}
+                      arms={arms}
+                      cohorts={cohorts}
+                      onChange={(nextApp) =>
+                        onPatch((next) => setScheduleRuleApplicability(next, vIdx, nextApp))
+                      }
+                    />
+                  ) : null}
+
                   <div className="collection-editor-header">
                     <h5 className="collection-editor-heading">Collections</h5>
                     <button
                       type="button"
                       className="btn btn-secondary"
-                      disabled={!canAddCollection(draft, vIdx)}
-                      onClick={() => onPatch((next) => addCollection(next, vIdx))}
+                      disabled={!canAddCol}
+                      onClick={() =>
+                        onPatch((next) =>
+                          isV2 ? addScheduleCollection(next, vIdx) : addCollection(next, vIdx)
+                        )
+                      }
                     >
                       Add collection
                     </button>
@@ -521,30 +604,70 @@ export function ExtractedPlanEditor({
                       const mode = routing?.mode === "split" ? "split" : "direct";
                       const aliquots = Array.isArray(routing?.aliquots) ? routing.aliquots : [];
                       const storageValue = readString(col, "storageCondition");
+                      const colApp = isV2 ? readApplicability(col) : undefined;
+                      const colAppBadge = isV2
+                        ? describeApplicability(colApp, arms, cohorts, colApp === undefined)
+                        : null;
 
                       return (
                         <li key={`col-${vIdx}-${cIdx}`} className="collection-editor-card">
                           <div className="visit-editor-top">
-                            <h6 className="collection-editor-title">
-                              Collection {cIdx + 1}
-                              {readString(col, "tubeCode") ? (
-                                <span className="mono-id" translate="no">
-                                  {" "}
-                                  ({readString(col, "tubeCode")})
+                            <div className="visit-title-cluster">
+                              <h6 className="collection-editor-title">
+                                Collection {cIdx + 1}
+                                {readString(col, "tubeCode") ? (
+                                  <span className="mono-id" translate="no">
+                                    {" "}
+                                    ({readString(col, "tubeCode")})
+                                  </span>
+                                ) : null}
+                              </h6>
+                              {colAppBadge ? (
+                                <span
+                                  className={
+                                    colAppBadge.kind === "unresolved"
+                                      ? "status-chip status-warn"
+                                      : colAppBadge.kind === "scoped"
+                                        ? "badge badge-accent"
+                                        : "badge badge-neutral"
+                                  }
+                                >
+                                  {colAppBadge.label}
                                 </span>
                               ) : null}
-                            </h6>
+                            </div>
                             <button
                               type="button"
                               className="btn btn-ghost"
                               disabled={collections.length <= 1}
                               onClick={() =>
-                                onPatch((next) => removeCollection(next, vIdx, cIdx))
+                                onPatch((next) =>
+                                  isV2
+                                    ? removeScheduleCollection(next, vIdx, cIdx)
+                                    : removeCollection(next, vIdx, cIdx)
+                                )
                               }
                             >
                               Remove collection
                             </button>
                           </div>
+
+                          {isV2 ? (
+                            <ApplicabilityEditor
+                              idPrefix={`review-col-${vIdx}-${cIdx}-applicability`}
+                              editedPath={`${cPrefix}.applicability`}
+                              editedPaths={editedPaths}
+                              applicability={colApp}
+                              arms={arms}
+                              cohorts={cohorts}
+                              allowInherit
+                              onChange={(nextApp) =>
+                                onPatch((next) =>
+                                  setScheduleCollectionApplicability(next, vIdx, cIdx, nextApp)
+                                )
+                              }
+                            />
+                          ) : null}
 
                           <div className="visit-editor-fields">
                             <div className="field-group">
@@ -567,7 +690,15 @@ export function ExtractedPlanEditor({
                                 value={readString(col, "tubeCode")}
                                 onChange={(e) =>
                                   onPatch((next) =>
-                                    setCollectionField(next, vIdx, cIdx, "tubeCode", e.target.value)
+                                    isV2
+                                      ? setScheduleCollectionField(
+                                          next,
+                                          vIdx,
+                                          cIdx,
+                                          "tubeCode",
+                                          e.target.value
+                                        )
+                                      : setCollectionField(next, vIdx, cIdx, "tubeCode", e.target.value)
                                   )
                                 }
                               >
@@ -593,7 +724,15 @@ export function ExtractedPlanEditor({
                               onCommit={(val) => {
                                 if (val === undefined) return;
                                 onPatch((next) =>
-                                  setCollectionField(next, vIdx, cIdx, "tubesPerVisit", val)
+                                  isV2
+                                    ? setScheduleCollectionField(
+                                        next,
+                                        vIdx,
+                                        cIdx,
+                                        "tubesPerVisit",
+                                        val
+                                      )
+                                    : setCollectionField(next, vIdx, cIdx, "tubesPerVisit", val)
                                 );
                               }}
                             />
@@ -614,13 +753,21 @@ export function ExtractedPlanEditor({
                                 value={storageValue}
                                 onChange={(e) =>
                                   onPatch((next) =>
-                                    setCollectionField(
-                                      next,
-                                      vIdx,
-                                      cIdx,
-                                      "storageCondition",
-                                      e.target.value
-                                    )
+                                    isV2
+                                      ? setScheduleCollectionField(
+                                          next,
+                                          vIdx,
+                                          cIdx,
+                                          "storageCondition",
+                                          e.target.value
+                                        )
+                                      : setCollectionField(
+                                          next,
+                                          vIdx,
+                                          cIdx,
+                                          "storageCondition",
+                                          e.target.value
+                                        )
                                   )
                                 }
                               >
@@ -644,7 +791,15 @@ export function ExtractedPlanEditor({
                               onCommit={(val) => {
                                 if (val === undefined) return;
                                 onPatch((next) =>
-                                  setCollectionField(next, vIdx, cIdx, "stabilityHours", val)
+                                  isV2
+                                    ? setScheduleCollectionField(
+                                        next,
+                                        vIdx,
+                                        cIdx,
+                                        "stabilityHours",
+                                        val
+                                      )
+                                    : setCollectionField(next, vIdx, cIdx, "stabilityHours", val)
                                 );
                               }}
                             />
@@ -665,12 +820,19 @@ export function ExtractedPlanEditor({
                                 value={mode}
                                 onChange={(e) =>
                                   onPatch((next) =>
-                                    setCollectionRoutingMode(
-                                      next,
-                                      vIdx,
-                                      cIdx,
-                                      e.target.value === "split" ? "split" : "direct"
-                                    )
+                                    isV2
+                                      ? setScheduleCollectionRoutingMode(
+                                          next,
+                                          vIdx,
+                                          cIdx,
+                                          e.target.value === "split" ? "split" : "direct"
+                                        )
+                                      : setCollectionRoutingMode(
+                                          next,
+                                          vIdx,
+                                          cIdx,
+                                          e.target.value === "split" ? "split" : "direct"
+                                        )
                                   )
                                 }
                               >
@@ -693,7 +855,14 @@ export function ExtractedPlanEditor({
                                   value={readString(routing, "destinationId")}
                                   onChange={(e) =>
                                     onPatch((next) =>
-                                      setDirectDestination(next, vIdx, cIdx, e.target.value)
+                                      isV2
+                                        ? setScheduleDirectDestination(
+                                            next,
+                                            vIdx,
+                                            cIdx,
+                                            e.target.value
+                                          )
+                                        : setDirectDestination(next, vIdx, cIdx, e.target.value)
                                     )
                                   }
                                 >
@@ -721,8 +890,16 @@ export function ExtractedPlanEditor({
                                 <button
                                   type="button"
                                   className="btn btn-secondary"
-                                  disabled={!canAddAliquot(draft, vIdx, cIdx)}
-                                  onClick={() => onPatch((next) => addAliquot(next, vIdx, cIdx))}
+                                  disabled={
+                                    isV2 ? aliquots.length >= 12 : !canAddAliquot(draft, vIdx, cIdx)
+                                  }
+                                  onClick={() =>
+                                    onPatch((next) =>
+                                      isV2
+                                        ? addScheduleAliquot(next, vIdx, cIdx)
+                                        : addAliquot(next, vIdx, cIdx)
+                                    )
+                                  }
                                 >
                                   Add aliquot
                                 </button>
@@ -743,7 +920,9 @@ export function ExtractedPlanEditor({
                                           disabled={aliquots.length <= 2}
                                           onClick={() =>
                                             onPatch((next) =>
-                                              removeAliquot(next, vIdx, cIdx, aIdx)
+                                              isV2
+                                                ? removeScheduleAliquot(next, vIdx, cIdx, aIdx)
+                                                : removeAliquot(next, vIdx, cIdx, aIdx)
                                             )
                                           }
                                         >
@@ -771,7 +950,7 @@ export function ExtractedPlanEditor({
                                             translate="no"
                                             onChange={(e) =>
                                               onPatch((next) =>
-                                                setAliquotField(
+                                                (isV2 ? setScheduleAliquotField : setAliquotField)(
                                                   next,
                                                   vIdx,
                                                   cIdx,
@@ -798,7 +977,7 @@ export function ExtractedPlanEditor({
                                             autoComplete="off"
                                             onChange={(e) =>
                                               onPatch((next) =>
-                                                setAliquotField(
+                                                (isV2 ? setScheduleAliquotField : setAliquotField)(
                                                   next,
                                                   vIdx,
                                                   cIdx,
@@ -824,7 +1003,7 @@ export function ExtractedPlanEditor({
                                             value={readString(aq, "destinationId")}
                                             onChange={(e) =>
                                               onPatch((next) =>
-                                                setAliquotField(
+                                                (isV2 ? setScheduleAliquotField : setAliquotField)(
                                                   next,
                                                   vIdx,
                                                   cIdx,
@@ -852,7 +1031,7 @@ export function ExtractedPlanEditor({
                                           optional
                                           onCommit={(val) =>
                                             onPatch((next) =>
-                                              setAliquotField(
+                                              (isV2 ? setScheduleAliquotField : setAliquotField)(
                                                 next,
                                                 vIdx,
                                                 cIdx,
@@ -877,7 +1056,7 @@ export function ExtractedPlanEditor({
                                             value={readString(aq, "storageOverride")}
                                             onChange={(e) =>
                                               onPatch((next) =>
-                                                setAliquotField(
+                                                (isV2 ? setScheduleAliquotField : setAliquotField)(
                                                   next,
                                                   vIdx,
                                                   cIdx,
@@ -907,7 +1086,7 @@ export function ExtractedPlanEditor({
                                           optional
                                           onCommit={(val) =>
                                             onPatch((next) =>
-                                              setAliquotField(
+                                              (isV2 ? setScheduleAliquotField : setAliquotField)(
                                                 next,
                                                 vIdx,
                                                 cIdx,
