@@ -1,32 +1,30 @@
 :root {
-  --bg-page: #f5f7f8;
+  --bg-page: #fafafa;
   --bg-surface: #ffffff;
-  --bg-subtle: #f1f5f9;
-  --bg-selected: #eef6fb;
+  --bg-subtle: #f5f5f5;
+  --bg-selected: #eff6ff;
   --bg-warn: #fff7ed;
   --bg-usable: #ecfdf5;
 
-  --text-primary: #0f172a;
-  --text-secondary: #475569;
-  --text-muted: #64748b;
+  --text-primary: #171717;
+  --text-secondary: #525252;
+  --text-muted: #666666;
 
-  --accent: #0072b2;
-  --accent-hover: #005b8f;
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
   --usable: #0f766e;
   --loss: #c2410c;
 
-  --border-subtle: rgba(15, 23, 42, 0.08);
-  --border-strong: rgba(15, 23, 42, 0.16);
+  --border-subtle: #e5e5e5;
+  --border-strong: #d4d4d4;
 
-  --shadow-card:
-    0 0 0 1px rgba(15, 23, 42, 0.06),
-    0 1px 2px -1px rgba(15, 23, 42, 0.06),
-    0 2px 6px 0 rgba(15, 23, 42, 0.04);
+  --shadow-card: 0 0 0 1px #e5e5e5;
   --shadow-modal:
     0 0 0 1px rgba(15, 23, 42, 0.08),
     0 12px 32px -8px rgba(15, 23, 42, 0.18);
 
   --text-inverse: #ffffff;
+  --bg-header: #0f172a;
   --text-header-muted: #94a3b8;
   --text-header-ghost: #cbd5e1;
   --bg-header-chip: #e6f2f8;
@@ -38,17 +36,17 @@
   --border-header-btn: rgba(255, 255, 255, 0.22);
   --bg-header-hover: rgba(255, 255, 255, 0.1);
 
-  --bg-badge-neutral: #e2e8f0;
-  --text-badge-neutral: #1e293b;
-  --bg-badge-accent: #e0f2fe;
-  --text-badge-accent: #0369a1;
+  --bg-badge-neutral: #f5f5f5;
+  --text-badge-neutral: #525252;
+  --bg-badge-accent: #eff6ff;
+  --text-badge-accent: #1d4ed8;
   --bg-status-warn: #fef3c7;
   --text-status-warn: #92400e;
   --text-warn-strong: #9a3412;
   --text-loss-deep: #7c2d12;
 
-  --border-chart: #cbd5e1;
-  --grid-chart: #e2e8f0;
+  --border-chart: #d4d4d4;
+  --grid-chart: #e5e5e5;
 
   --space-1: 4px;
   --space-2: 8px;
@@ -59,13 +57,13 @@
   --space-8: 32px;
   --space-10: 40px;
 
-  --radius-outer: 14px;
-  --radius-inner: 10px;
-  --radius-sm: 8px;
+  --radius-outer: 12px;
+  --radius-inner: 8px;
+  --radius-sm: 6px;
   --radius-xs: 4px;
   --radius-pill: 999px;
 
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-sans: "Inter Variable", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
   --text-xs: 0.75rem;
@@ -171,7 +169,7 @@ body {
     max(20px, env(safe-area-inset-top, 0px))
     0
     46px;
-  background: var(--text-primary);
+  background: var(--bg-header);
   color: var(--text-inverse);
 }
 
@@ -2372,3 +2370,242 @@ body {
   color: var(--text-primary);
 }
 
+
+/* Dub preview (M7-21): entry (setup) screen step pills. */
+:root {
+  --hero-canvas: #fafafa;
+  --hero-surface: #ffffff;
+  --hero-subtle: #f5f5f5;
+  --hero-ink: #0a0a0a;
+  --hero-text: #171717;
+  --hero-text-secondary: #525252;
+  --hero-text-muted: #666666;
+  --hero-border: #e5e5e5;
+  --hero-border-strong: #d4d4d4;
+  --hero-accent: #2563eb;
+  --hero-action: #171717;
+  --hero-action-hover: #0a0a0a;
+  --hero-focus: #1d4ed8;
+  --font-hero: "Inter Variable", Inter, var(--font-sans);
+}
+
+.setup-stage .stage-stepper {
+  gap: 6px;
+  font-family: var(--font-hero);
+  font-size: var(--text-xs);
+}
+
+.setup-stage .step-pill {
+  padding: 4px 10px;
+  background: var(--hero-surface);
+  color: var(--hero-text-secondary);
+  font-weight: 500;
+  box-shadow: inset 0 0 0 1px var(--hero-border);
+}
+
+.setup-stage .step-pill.is-current {
+  background: var(--hero-action);
+  color: var(--text-inverse);
+  box-shadow: none;
+}
+
+.setup-stage .step-sep {
+  color: var(--hero-text-muted);
+  font-weight: 500;
+}
+
+@media (max-width: 640px) {
+  .planning-notice-wrap.is-entry-hero {
+    margin-bottom: 12px;
+  }
+}
+
+.setup-stage .step-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* M7-21 v2: apply the Dub target globally so the direction is visible beyond the header. */
+:root {
+  --action: #171717;
+  --action-hover: #0a0a0a;
+  --focus-ring: #1d4ed8;
+  --radius-button: var(--radius-pill);
+}
+
+:focus-visible {
+  outline-color: var(--focus-ring);
+}
+
+.planning-notice-wrap {
+  margin: 12px auto;
+}
+
+.planning-notice {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+/* Pill buttons: near-black filled primary, hairline secondary, ghost */
+.btn {
+  border-radius: var(--radius-button);
+  font-weight: 500;
+}
+
+.btn-primary {
+  background: var(--action);
+  color: var(--text-inverse);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--action-hover);
+}
+
+.btn-secondary {
+  border-color: var(--border-strong);
+}
+
+.btn-ghost {
+  color: var(--text-secondary);
+}
+
+/* Cards: 12px radius with hairline borders (via --shadow-card) */
+.card-title,
+.summary-heading,
+.kpi-value,
+.dropzone-title,
+.alt-sources-title,
+.privacy-heading {
+  font-weight: 500;
+}
+
+.card-title {
+  font-size: var(--text-md);
+  letter-spacing: -0.01em;
+}
+
+.kpi-value {
+  font-weight: 500;
+}
+
+.field-value {
+  color: var(--accent-hover);
+  font-weight: 600;
+}
+
+.seg-btn.is-active {
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.badge-neutral {
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+}
+
+/* Step pills on setup and review */
+.step-pill {
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-weight: 500;
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+}
+
+.step-pill.is-current {
+  background: var(--action);
+  color: var(--text-inverse);
+  box-shadow: none;
+}
+
+.step-sep {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+/* Setup screen */
+.dropzone {
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-inner);
+  background: var(--bg-subtle);
+}
+
+.dropzone.has-file {
+  border-color: var(--accent);
+  background: var(--bg-selected);
+}
+
+.dropzone-title {
+  font-weight: 500;
+}
+
+.number-input,
+.text-input,
+.select-input,
+.json-textarea {
+  border-color: var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+
+.select-input {
+  border-radius: var(--radius-sm);
+}
+
+.alt-sources {
+  border-top-color: var(--border-subtle);
+}
+
+.privacy-box {
+  padding: 16px;
+  border-radius: var(--radius-outer);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-card);
+  color: var(--text-secondary);
+}
+
+.privacy-link {
+  color: var(--accent-hover);
+}
+
+.privacy-link:focus-visible {
+  outline-color: var(--focus-ring);
+}
+
+.data-table th {
+  font-weight: 500;
+}
+
+@media (max-width: 640px) {
+  .planning-notice-wrap {
+    margin-bottom: 12px;
+  }
+}
+
+/* Original dark blue header restored on every screen (Mike, Jan 1, 2027). */
+.app-header .study-pill,
+.app-header .badge-neutral,
+.app-header .badge-accent {
+  box-shadow: none;
+}
+
+.app-header .brand-mark {
+  border-radius: 10px;
+  color: #0072b2;
+}
+
+/* Keep the mobile Parameters button distinct on the dark header. */
+.app-header .btn-primary {
+  background: #0072b2;
+  color: var(--text-inverse);
+}
+
+.app-header .btn-primary:hover:not(:disabled) {
+  background: #005b8f;
+}
+
+.app-header :focus-visible {
+  outline: 2px solid var(--text-inverse);
+  outline-offset: 2px;
+}
