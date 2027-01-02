@@ -6,12 +6,12 @@ Clinical trial sample collection, routing, and Monte Carlo logistics simulator f
 
 ## Features
 
-- **Structured study plan (`schemaVersion: 1` JSON):** visits with UTC day offsets (including negative screening days), tube codes, tubes per visit, storage conditions, stability windows, and routing to all planned destinations.
+- **Structured study plan (`schemaVersion: 1` and `schemaVersion: 2` JSON):** visits with UTC day offsets (including negative screening days), tube codes, tubes per visit, storage conditions, stability windows, routing to all planned destinations, and optional multi-arm/cohort populations with rule applicability (see [`docs/multi-arm-forecasting.md`](docs/multi-arm-forecasting.md)).
 - **Original tubes vs. aliquots:** primary collected tubes and split aliquots are tracked separately so collections are never overcounted. Pre-split losses cascade to all child aliquots; post-split losses affect only that aliquot.
-- **Enrollment & weekly forecast:** editable subject count, site count, start date, enrollment duration, screening failure rate, and dropout rate projected by week, site, tube code, and destination.
+- **Enrollment & weekly forecast:** editable subject count, site count, start date, enrollment duration, screening failure rate, and dropout rate projected by week, site, tube code, destination, arm, and cohort.
 - **Seeded Monte Carlo simulation:** deterministic draws derived from seed, iteration, entity ID, and event, with editable example probabilities for missed collection, improper storage, shipment-level transit loss, and destruction. Optional per-tube-code overrides can replace the global missed-collection, improper-storage, and destruction rates; blank overrides fall back to the global sliders. Transit loss stays shipment-level. Stability-window expiry compares sampled site, transit, and processing dwell hours with each tube or aliquot’s study stability window. Reports median (P50) and 10th–90th percentile ranges across simulated runs, including median usable yield by tube code.
-- **Interactive visualization:** switchable weekly timeline (by tube code or by destination, plus table view), left-to-right sample flow diagram, play/pause/scrub timeline controls, an expand view that makes the time lapse the primary on-screen element, and a sample & shipment inspector showing full parent-to-aliquot lineage.
-- **In-app study editor & upload:** upload or edit JSON directly with field-path validation; invalid edits keep the last valid study running. Designed around a single `parseStudy(unknown)` boundary ready for future AI lab-manual import.
+- **Interactive visualization:** switchable weekly timeline (by tube code, destination, or arm, plus table view), population-aware left-to-right sample flow diagram, play/pause/scrub timeline controls, an expand view that makes the time lapse the primary on-screen element, and a sample & shipment inspector showing full parent-to-aliquot lineage.
+- **In-app study editor & upload:** upload or edit JSON directly with field-path validation; invalid edits keep the last valid study running. Designed around a single `parseStudy(unknown)` boundary shared with AI lab-manual import.
 
 ## Modeling assumptions
 
@@ -28,9 +28,9 @@ Clinical trial sample collection, routing, and Monte Carlo logistics simulator f
 
 Kit Forecast serves both the Vite frontend and a Node.js Vercel Function (`/api/extract-study`) from a single Vercel project, reusing the shared `parseStudy()` and `normalizeExtractionPayload()` boundaries.
 
-1. **Stage 1 — Setup & intake:** Upload a lab manual PDF, Word `.docx`, or plain-text file (validated by format and **4 MB max**, comfortably under Vercel Hobby's 4.5 MB request body limit) and configure enrollment specs, or open the fictional `AURORA-301` study, upload a study JSON, or try the mocked fictional `HELIOS-204` lab manual demo.
-2. **Review & Correct gate:** Extracted visits, tube codes, storage rules, stability windows, and aliquot routes open with source citations, flagged missing/uncertain fields, per-field semantic edit indicators, and live `parseStudy()` schema validation. Users can accept or correct each flag and edit visit and tube-type fields when extraction was wrong. Simulation runs only after user approval. Multi-arm lab manuals may extract `schemaVersion: 2` populations, schedule branches, and unresolved applicability (never flattened into a shared schedule); those drafts cannot yet be approved for simulation.
-3. **Stage 2 — Interactive simulator:** Full timeline, sample flow diagram, inspector, expand view for the time lapse, and live enrollment/loss controls (with edited-field indicator carried from review).
+1. **Stage 1 — Setup & intake:** Upload a lab manual PDF, Word `.docx`, or plain-text file (validated by format and **4 MB max**, comfortably under Vercel Hobby's 4.5 MB request body limit) and configure enrollment specs, or open the fictional `AURORA-301` study, upload a study JSON (`schemaVersion: 1` or `2`), or try the mocked fictional `HELIOS-204` lab manual demo.
+2. **Review & Correct gate:** Extracted visits, tube codes, storage rules, stability windows, aliquot routes, and multi-arm/cohort populations open with source citations, flagged missing/uncertain fields, per-field semantic edit indicators, and live `parseStudy()` schema validation. Users can accept or correct each flag and edit visit, tube-type, population, and applicability fields when extraction was wrong. Simulation runs only after user approval; unresolved applicability rules block trusted projection unless explicitly run in exploratory mode (with unresolved rules excluded).
+3. **Stage 2 — Interactive simulator:** Full timeline, population selectors, sample flow diagram, inspector, expand view for the time lapse, and live enrollment/loss controls (with edited-field indicator carried from review).
 
 ### Privacy & data handling
 

@@ -187,7 +187,7 @@ export function FlowDiagram({
           <path
             d={`M 164 ${midY} C 194 ${midY}, 200 ${midY}, 230 ${midY}`}
             fill="none"
-            stroke="#0072B2"
+            stroke="var(--accent)"
             strokeOpacity="0.35"
             strokeWidth={scaleStroke(stats.collectedTubes, maxFlow)}
           />
@@ -197,7 +197,7 @@ export function FlowDiagram({
             <path
               d={`M 384 ${midY} C 414 ${midY}, 420 ${midY}, 450 ${midY}`}
               fill="none"
-              stroke="#0F766E"
+              stroke="var(--usable)"
               strokeOpacity="0.35"
               strokeWidth={scaleStroke(stats.splitTubesEnteringCentral, maxFlow)}
             />
@@ -209,7 +209,7 @@ export function FlowDiagram({
               <path
                 d={`M 307 ${midY - 38} C 307 ${bypassY}, 340 ${bypassY}, 450 ${bypassY} L 620 ${bypassY}`}
                 fill="none"
-                stroke="#0072B2"
+                stroke="var(--accent)"
                 strokeOpacity="0.45"
                 strokeWidth={scaleStroke(stats.directUsableTotal, maxFlow)}
                 strokeDasharray="6 4"
@@ -220,8 +220,8 @@ export function FlowDiagram({
                 width="202"
                 height="26"
                 rx="13"
-                fill="#EEF6FB"
-                stroke="#0072B2"
+                fill="var(--bg-selected)"
+                stroke="var(--accent)"
                 strokeOpacity="0.4"
                 strokeWidth="1"
               />
@@ -247,7 +247,7 @@ export function FlowDiagram({
                 width="240"
                 height="46"
                 rx="8"
-                fill="#FFF7ED"
+                fill="var(--bg-warn)"
                 stroke={LOSS_COLOR}
                 strokeWidth="1"
               />
@@ -276,7 +276,7 @@ export function FlowDiagram({
                 width="224"
                 height="46"
                 rx="8"
-                fill="#FFF7ED"
+                fill="var(--bg-warn)"
                 stroke={LOSS_COLOR}
                 strokeWidth="1"
               />
@@ -344,8 +344,8 @@ export function FlowDiagram({
                     width="184"
                     height={boxH}
                     rx="10"
-                    fill={isSelected ? "#EEF6FB" : "#FFFFFF"}
-                    stroke={isSelected ? color : "#CBD5E1"}
+                    fill={isSelected ? "var(--bg-selected)" : "var(--bg-surface)"}
+                    stroke={isSelected ? color : "var(--border-chart)"}
                     strokeWidth={isSelected ? "2" : "1"}
                   />
                   <rect x="684" y={y} width="5" height={boxH} rx="2" fill={color} />
@@ -369,8 +369,8 @@ export function FlowDiagram({
               width="152"
               height="76"
               rx="10"
-              fill="#FFFFFF"
-              stroke="#CBD5E1"
+              fill="var(--bg-surface)"
+              stroke="var(--border-chart)"
               strokeWidth="1"
             />
             <text x="24" y={midY - 16} className="flow-stage-eyebrow">
@@ -392,8 +392,8 @@ export function FlowDiagram({
               width="154"
               height="76"
               rx="10"
-              fill="#FFFFFF"
-              stroke="#CBD5E1"
+              fill="var(--bg-surface)"
+              stroke="var(--border-chart)"
               strokeWidth="1"
             />
             <text x="242" y={midY - 16} className="flow-stage-eyebrow">
@@ -422,8 +422,8 @@ export function FlowDiagram({
               width="154"
               height="76"
               rx="10"
-              fill="#FFFFFF"
-              stroke="#CBD5E1"
+              fill="var(--bg-surface)"
+              stroke="var(--border-chart)"
               strokeWidth="1"
             />
             <text x="462" y={midY - 16} className="flow-stage-eyebrow">

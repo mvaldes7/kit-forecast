@@ -265,7 +265,7 @@ export function WeeklyTimeline({
                       y1={y}
                       x2={svgW - padRight}
                       y2={y}
-                      stroke="#E2E8F0"
+                      stroke="var(--grid-chart)"
                       strokeWidth="1"
                     />
                     <text x={padLeft - 8} y={y + 4} textAnchor="end" className="axis-label">
@@ -303,7 +303,7 @@ export function WeeklyTimeline({
                       width={barSlot}
                       height={plotH + 12}
                       rx="4"
-                      fill={isCurrent ? "#0072B2" : "transparent"}
+                      fill={isCurrent ? "var(--accent)" : "transparent"}
                       fillOpacity={isCurrent ? 0.1 : 0}
                     />
                     {isCurrent ? (
@@ -314,7 +314,7 @@ export function WeeklyTimeline({
                         height={plotH + 8}
                         rx="4"
                         fill="none"
-                        stroke="#0072B2"
+                        stroke="var(--accent)"
                         strokeWidth="1.5"
                       />
                     ) : null}
