@@ -1,8 +1,10 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import type { RepresentativeTrace } from "../engine/simulation";
 import type { StudyPlan } from "../study/types";
 import { formatInt } from "./format";
 import { LOSS_COLOR, USABLE_COLOR, seriesColorForIndex } from "./palette";
+import { DEFAULT_POPULATION_SCOPE, type PopulationScope } from "./populationFilter";
+import { computePopulationFlowStats } from "./populationFlow";
 
 interface FlowDiagramProps {
   study: StudyPlan;
@@ -10,6 +12,8 @@ interface FlowDiagramProps {
   currentWeekIndex: number;
   cumulativeMode: boolean;
   selectedDestinationId: string | null;
+  arms?: Array<{ id: string; name: string }>;
+  populationScope?: PopulationScope;
   expanded?: boolean;
   onSelectDestination: (destId: string | null) => void;
 }
@@ -20,109 +24,25 @@ export function FlowDiagram({
   currentWeekIndex,
   cumulativeMode,
   selectedDestinationId,
+  arms = [],
+  populationScope = DEFAULT_POPULATION_SCOPE,
   expanded = false,
   onSelectDestination,
 }: FlowDiagramProps) {
-  const stats = useMemo(() => {
-    const startIdx = cumulativeMode ? 0 : currentWeekIndex;
-    const endIdx = currentWeekIndex;
+  const [viewAsTable, setViewAsTable] = useState(false);
 
-    let plannedTubes = 0;
-    let collectedTubes = 0;
-    let preSplitLostTubes = 0;
-    let preSplitSplitTubesLost = 0;
-    let preSplitDirectTubesLost = 0;
-    let inboundShipments = 0;
-    let inboundLost = 0;
-    let aliquotsCreated = 0;
-    let directUsableTotal = 0;
-    let splitTubesEnteringCentral = 0;
-    let outboundShipments = 0;
-    let outboundLost = 0;
-    let preSplitCascadeItems = 0;
-    let postSplitLostItems = 0;
-    let usableItems = 0;
-
-    const usableByDest: Record<string, number> = {};
-    const directUsableByDest: Record<string, number> = {};
-    const aliquotUsableByDest: Record<string, number> = {};
-    const lostByDest: Record<string, number> = {};
-    for (const d of study.destinations) {
-      usableByDest[d.id] = 0;
-      directUsableByDest[d.id] = 0;
-      aliquotUsableByDest[d.id] = 0;
-      lostByDest[d.id] = 0;
-    }
-
-    for (let i = startIdx; i <= endIdx; i++) {
-      const w = trace.weeklySummary[i];
-      if (!w) continue;
-      plannedTubes += w.plannedTubes;
-      collectedTubes += w.collectedTubes;
-      preSplitLostTubes += w.preSplitLostTubes;
-      inboundShipments += w.inboundShipmentsDispatched;
-      inboundLost += w.inboundShipmentsLost;
-      aliquotsCreated += w.aliquotsCreated;
-      outboundShipments += w.outboundShipmentsDispatched;
-      outboundLost += w.outboundShipmentsLost;
-      preSplitCascadeItems += w.preSplitCascadeLostItems;
-      postSplitLostItems += w.postSplitLostAliquots;
-      usableItems += w.usableItems;
-      for (const d of study.destinations) {
-        usableByDest[d.id] += w.usableByDestination[d.id] ?? 0;
-        lostByDest[d.id] += w.lostByDestination[d.id] ?? 0;
-      }
-    }
-
-    // Separate direct whole-tube counts vs split-tube counts directly from traced tubes
-    for (const tube of trace.tubes) {
-      if (tube.weekIndex < startIdx || tube.weekIndex > endIdx) continue;
-      if (tube.routingMode === "direct") {
-        if (tube.status === "lost_pre_split") {
-          preSplitDirectTubesLost++;
-        } else {
-          directUsableTotal++;
-          const destId = tube.childItems[0]?.destinationId;
-          if (destId && destId in directUsableByDest) {
-            directUsableByDest[destId]++;
-          }
-        }
-      } else {
-        if (tube.status === "lost_pre_split") {
-          preSplitSplitTubesLost++;
-        } else {
-          splitTubesEnteringCentral++;
-          for (const child of tube.childItems) {
-            if (child.status === "usable" && child.destinationId in aliquotUsableByDest) {
-              aliquotUsableByDest[child.destinationId]++;
-            }
-          }
-        }
-      }
-    }
-
-    return {
-      plannedTubes,
-      collectedTubes,
-      preSplitLostTubes,
-      preSplitSplitTubesLost,
-      preSplitDirectTubesLost,
-      inboundShipments,
-      inboundLost,
-      aliquotsCreated,
-      directUsableTotal,
-      splitTubesEnteringCentral,
-      outboundShipments,
-      outboundLost,
-      preSplitCascadeItems,
-      postSplitLostItems,
-      usableItems,
-      usableByDest,
-      directUsableByDest,
-      aliquotUsableByDest,
-      lostByDest,
-    };
-  }, [study.destinations, trace.weeklySummary, trace.tubes, currentWeekIndex, cumulativeMode]);
+  const stats = useMemo(
+    () =>
+      computePopulationFlowStats(
+        trace,
+        study.destinations,
+        arms,
+        currentWeekIndex,
+        cumulativeMode,
+        populationScope
+      ),
+    [trace, study.destinations, arms, currentWeekIndex, cumulativeMode, populationScope]
+  );
 
   const destCount = study.destinations.length;
   const boxH = 58; // >= 44px rendered height even when scaled inside mobile scroll container
@@ -163,33 +83,105 @@ export function FlowDiagram({
             {cumulativeMode
               ? `Cumulative through Week ${currentWeekIndex + 1} (representative run #${trace.iterationIndex + 1}).`
               : `Week ${currentWeekIndex + 1} activity (representative run #${trace.iterationIndex + 1}).`}{" "}
+            Flow width represents tube and item count.{" "}
             {expanded
               ? "Click a destination lab to highlight it. Exit expand view to inspect samples."
               : "Click a destination lab to filter the inspector."}
           </p>
         </div>
-        {selectedDestinationId ? (
+        <div className="timeline-controls">
+          {selectedDestinationId ? (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => onSelectDestination(null)}
+            >
+              Clear lab filter
+            </button>
+          ) : null}
           <button
             type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={() => onSelectDestination(null)}
+            className="btn btn-secondary btn-sm"
+            aria-pressed={viewAsTable}
+            onClick={() => setViewAsTable((prev) => !prev)}
           >
-            Clear lab filter
+            {viewAsTable ? "Flow view" : "Table view"}
           </button>
-        ) : null}
+        </div>
       </div>
 
-      <p className="mobile-scroll-hint">
-        Scroll horizontally to view all stages and destination labs.
-      </p>
+      {viewAsTable ? (
+        <div className="table-scroll">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Stage / branch</th>
+                <th scope="col" className="num-col">
+                  Planned
+                </th>
+                <th scope="col" className="num-col">
+                  Collected / usable
+                </th>
+                <th scope="col" className="num-col">
+                  Lost
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>1. Clinical sites (shared upstream collection)</td>
+                <td className="num-col tabular-nums">{formatInt(stats.plannedTubes)} tubes</td>
+                <td className="num-col tabular-nums">{formatInt(stats.collectedTubes)} tubes</td>
+                <td className="num-col tabular-nums">{formatInt(stats.preSplitLostTubes)} tubes</td>
+              </tr>
+              <tr>
+                <td>3. Central lab split</td>
+                <td className="num-col tabular-nums">{formatInt(stats.splitTubesEnteringCentral)} tubes</td>
+                <td className="num-col tabular-nums">{formatInt(stats.aliquotsCreated)} aliquots</td>
+                <td className="num-col tabular-nums">{formatInt(stats.postSplitLostItems)} aliquots</td>
+              </tr>
+              {stats.armBranches.length > 1
+                ? stats.armBranches.map((b) => (
+                    <tr key={`flow-arm-${b.armId}`}>
+                      <td>Branch — {b.armName}</td>
+                      <td className="num-col tabular-nums">{formatInt(b.plannedTubes)} tubes</td>
+                      <td className="num-col tabular-nums">
+                        {formatInt(b.directUsable + b.aliquotsUsable)} usable
+                      </td>
+                      <td className="num-col tabular-nums">
+                        {formatInt(b.preSplitLostTubes)} pre · {formatInt(b.postSplitLost)} post
+                      </td>
+                    </tr>
+                  ))
+                : null}
+              {study.destinations.map((dest) => (
+                <tr key={`flow-dest-${dest.id}`}>
+                  <td>Destination — {dest.name}</td>
+                  <td className="num-col tabular-nums">—</td>
+                  <td className="num-col tabular-nums">
+                    {formatInt(stats.usableByDest[dest.id] ?? 0)} usable
+                  </td>
+                  <td className="num-col tabular-nums">
+                    {formatInt(stats.lostByDest[dest.id] ?? 0)} lost
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <>
+          <p className="mobile-scroll-hint">
+            Scroll horizontally to view all stages and destination labs.
+          </p>
 
-      <div className="diagram-scroll">
-        <svg
-          className="flow-svg"
-          viewBox={`0 0 880 ${svgHeight}`}
-          role="img"
-          aria-label="Sample flow from clinical sites through inbound shipments, direct whole-tube bypass or central lab aliquoting, to destination labs"
-        >
+          <div className="diagram-scroll">
+            <svg
+              className="flow-svg"
+              viewBox={`0 0 880 ${svgHeight}`}
+              role="img"
+              aria-label="Sample flow from clinical sites through inbound shipments, direct whole-tube bypass or central lab aliquoting, to destination labs"
+            >
           {/* Site -> Inbound & direct */}
           <path
             d={`M 164 ${midY} C 194 ${midY}, 200 ${midY}, 230 ${midY}`}
@@ -451,6 +443,25 @@ export function FlowDiagram({
           </g>
         </svg>
       </div>
+          {stats.armBranches.length > 1 ? (
+            <ul className="legend-row" aria-label="Downstream arm flow branches">
+              {stats.armBranches.map((b) => (
+                <li key={b.armId} className="legend-item tabular-nums">
+                  <span
+                    className="legend-swatch"
+                    style={{ backgroundColor: b.color }}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {b.armName}: {formatInt(b.collectedTubes)}/{formatInt(b.plannedTubes)} tubes ·{" "}
+                    {formatInt(b.directUsable + b.aliquotsUsable)} usable
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </>
+      )}
     </section>
   );
 }

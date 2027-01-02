@@ -298,6 +298,8 @@ export function App() {
                     currentWeekIndex={clampedWeekIndex}
                     cumulativeMode={cumulativeMode}
                     selectedDestinationId={selectedDestinationId}
+                    arms={forecastResult.arms}
+                    populationScope={populationScope}
                     expanded={timeLapseExpanded}
                     onSelectDestination={setSelectedDestinationId}
                   />
