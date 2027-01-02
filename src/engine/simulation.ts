@@ -1,3 +1,4 @@
+import type { StudyPlanV2 } from "../study/schemaV2";
 import type { LossAssumptions, StorageCondition, StudyPlan } from "../study/types";
 import type { ForecastResult, PlannedPrimaryTube, PlannedShipment } from "./forecast";
 import { hashDraw } from "./prng";
@@ -54,6 +55,17 @@ export interface TubeCodeOutcomeSummary {
   yieldPctP50: number;
 }
 
+export interface PopulationOutcomeSummary {
+  id: string;
+  name: string;
+  armId?: string;
+  plannedItems: number;
+  usable: PercentileSummary;
+  preSplitCascadeLost: PercentileSummary;
+  postSplitLost: PercentileSummary;
+  yieldPctP50: number;
+}
+
 export interface FailureBreakdownSummary {
   missedCollection: PercentileSummary;
   improperStorage: PercentileSummary;
@@ -65,6 +77,8 @@ export interface FailureBreakdownSummary {
 export interface TracedAliquot {
   id: string;
   parentTubeId: string;
+  armId: string;
+  cohortId?: string;
   destinationId: string;
   isAliquot: boolean;
   label: string;
@@ -80,6 +94,8 @@ export interface TracedPrimaryTube {
   id: string;
   subjectId: string;
   siteId: string;
+  armId: string;
+  cohortId?: string;
   visitId: string;
   visitName: string;
   tubeCode: string;
@@ -104,6 +120,8 @@ export interface TracedShipment {
   destinationId: string;
   destinationLabel: string;
   siteId: string | null;
+  armIds: string[];
+  cohortIds: string[];
   weekIndex: number;
   weekStartDate: string;
   storageConditions: StorageCondition[];
@@ -131,6 +149,10 @@ export interface WeekTraceSummary {
   usableItems: number;
   usableByDestination: Record<string, number>;
   lostByDestination: Record<string, number>;
+  usableByArm: Record<string, number>;
+  lostByArm: Record<string, number>;
+  usableByCohort: Record<string, number>;
+  lostByCohort: Record<string, number>;
 }
 
 export interface RepresentativeTrace {
@@ -153,6 +175,8 @@ export interface SimulationResult {
   overallYieldPctP50: number;
   byDestination: DestinationOutcomeSummary[];
   byTubeCode: TubeCodeOutcomeSummary[];
+  byArm: PopulationOutcomeSummary[];
+  byCohort: PopulationOutcomeSummary[];
   failureBreakdown: FailureBreakdownSummary;
   representativeTrace: RepresentativeTrace;
 }
@@ -187,6 +211,12 @@ interface IterationEval {
   destPreSplitLost: Record<string, number>;
   destPostSplitLost: Record<string, number>;
   tubeUsable: Record<string, number>;
+  armUsable: Record<string, number>;
+  armPreSplitLost: Record<string, number>;
+  armPostSplitLost: Record<string, number>;
+  cohortUsable: Record<string, number>;
+  cohortPreSplitLost: Record<string, number>;
+  cohortPostSplitLost: Record<string, number>;
   failMissed: number;
   failStorage: number;
   failTransit: number;
@@ -195,7 +225,7 @@ interface IterationEval {
 }
 
 function runSingleIteration(
-  study: StudyPlan,
+  study: StudyPlan | StudyPlanV2,
   forecast: ForecastResult,
   assumptions: LossAssumptions,
   iteration: number,
@@ -228,6 +258,24 @@ function runSingleIteration(
     tubeUsable[tt.code] = 0;
   }
 
+  const armUsable: Record<string, number> = {};
+  const armPreSplitLost: Record<string, number> = {};
+  const armPostSplitLost: Record<string, number> = {};
+  for (const arm of forecast.arms) {
+    armUsable[arm.id] = 0;
+    armPreSplitLost[arm.id] = 0;
+    armPostSplitLost[arm.id] = 0;
+  }
+
+  const cohortUsable: Record<string, number> = {};
+  const cohortPreSplitLost: Record<string, number> = {};
+  const cohortPostSplitLost: Record<string, number> = {};
+  for (const cohort of forecast.cohorts) {
+    cohortUsable[cohort.id] = 0;
+    cohortPreSplitLost[cohort.id] = 0;
+    cohortPostSplitLost[cohort.id] = 0;
+  }
+
   let tubesCollected = 0;
   let usableTotal = 0;
   let preSplitCascadeLostTotal = 0;
@@ -247,9 +295,21 @@ function runSingleIteration(
     ? forecast.weekly.map((w) => {
         const usableByDestination: Record<string, number> = {};
         const lostByDestination: Record<string, number> = {};
+        const usableByArm: Record<string, number> = {};
+        const lostByArm: Record<string, number> = {};
+        const usableByCohort: Record<string, number> = {};
+        const lostByCohort: Record<string, number> = {};
         for (const d of study.destinations) {
           usableByDestination[d.id] = 0;
           lostByDestination[d.id] = 0;
+        }
+        for (const arm of forecast.arms) {
+          usableByArm[arm.id] = 0;
+          lostByArm[arm.id] = 0;
+        }
+        for (const cohort of forecast.cohorts) {
+          usableByCohort[cohort.id] = 0;
+          lostByCohort[cohort.id] = 0;
         }
         return {
           weekIndex: w.weekIndex,
@@ -268,6 +328,10 @@ function runSingleIteration(
           usableItems: 0,
           usableByDestination,
           lostByDestination,
+          usableByArm,
+          lostByArm,
+          usableByCohort,
+          lostByCohort,
         };
       })
     : [];
@@ -285,9 +349,19 @@ function runSingleIteration(
     ) {
       failMissed += tube.childItems.length;
       preSplitCascadeLostTotal += tube.childItems.length;
+      armPreSplitLost[tube.armId] = (armPreSplitLost[tube.armId] ?? 0) + tube.childItems.length;
+      if (tube.cohortId) {
+        cohortPreSplitLost[tube.cohortId] =
+          (cohortPreSplitLost[tube.cohortId] ?? 0) + tube.childItems.length;
+      }
       if (wt) {
         wt.preSplitLostTubes++;
         wt.preSplitCascadeLostItems += tube.childItems.length;
+        wt.lostByArm[tube.armId] = (wt.lostByArm[tube.armId] ?? 0) + tube.childItems.length;
+        if (tube.cohortId) {
+          wt.lostByCohort[tube.cohortId] =
+            (wt.lostByCohort[tube.cohortId] ?? 0) + tube.childItems.length;
+        }
       }
       for (const child of tube.childItems) {
         destPreSplitLost[child.destinationId]++;
@@ -298,6 +372,8 @@ function runSingleIteration(
           id: tube.id,
           subjectId: tube.subjectId,
           siteId: tube.siteId,
+          armId: tube.armId,
+          ...(tube.cohortId ? { cohortId: tube.cohortId } : {}),
           visitId: tube.visitId,
           visitName: tube.visitName,
           tubeCode: tube.tubeCode,
@@ -314,6 +390,8 @@ function runSingleIteration(
           childItems: tube.childItems.map((c) => ({
             id: c.id,
             parentTubeId: c.parentTubeId,
+            armId: c.armId,
+            ...(c.cohortId ? { cohortId: c.cohortId } : {}),
             destinationId: c.destinationId,
             isAliquot: c.isAliquot,
             label: c.aliquotLabel,
@@ -385,9 +463,19 @@ function runSingleIteration(
     if (preSplitStage !== null) {
       // Pre-split loss cascades to ALL child aliquots / destination items
       preSplitCascadeLostTotal += tube.childItems.length;
+      armPreSplitLost[tube.armId] = (armPreSplitLost[tube.armId] ?? 0) + tube.childItems.length;
+      if (tube.cohortId) {
+        cohortPreSplitLost[tube.cohortId] =
+          (cohortPreSplitLost[tube.cohortId] ?? 0) + tube.childItems.length;
+      }
       if (wt) {
         wt.preSplitLostTubes++;
         wt.preSplitCascadeLostItems += tube.childItems.length;
+        wt.lostByArm[tube.armId] = (wt.lostByArm[tube.armId] ?? 0) + tube.childItems.length;
+        if (tube.cohortId) {
+          wt.lostByCohort[tube.cohortId] =
+            (wt.lostByCohort[tube.cohortId] ?? 0) + tube.childItems.length;
+        }
       }
       for (const child of tube.childItems) {
         destPreSplitLost[child.destinationId]++;
@@ -398,6 +486,8 @@ function runSingleIteration(
           id: tube.id,
           subjectId: tube.subjectId,
           siteId: tube.siteId,
+          armId: tube.armId,
+          ...(tube.cohortId ? { cohortId: tube.cohortId } : {}),
           visitId: tube.visitId,
           visitName: tube.visitName,
           tubeCode: tube.tubeCode,
@@ -414,6 +504,8 @@ function runSingleIteration(
           childItems: tube.childItems.map((c) => ({
             id: c.id,
             parentTubeId: c.parentTubeId,
+            armId: c.armId,
+            ...(c.cohortId ? { cohortId: c.cohortId } : {}),
             destinationId: c.destinationId,
             isAliquot: c.isAliquot,
             label: c.aliquotLabel,
@@ -438,15 +530,25 @@ function runSingleIteration(
       usableTotal++;
       destUsable[child.destinationId]++;
       tubeUsable[tube.tubeCode] = (tubeUsable[tube.tubeCode] ?? 0) + 1;
+      armUsable[tube.armId] = (armUsable[tube.armId] ?? 0) + 1;
+      if (tube.cohortId) {
+        cohortUsable[tube.cohortId] = (cohortUsable[tube.cohortId] ?? 0) + 1;
+      }
       if (wt) {
         wt.usableItems++;
         wt.usableByDestination[child.destinationId]++;
+        wt.usableByArm[tube.armId] = (wt.usableByArm[tube.armId] ?? 0) + 1;
+        if (tube.cohortId) {
+          wt.usableByCohort[tube.cohortId] = (wt.usableByCohort[tube.cohortId] ?? 0) + 1;
+        }
       }
       if (captureTrace) {
         tracedTubes.push({
           id: tube.id,
           subjectId: tube.subjectId,
           siteId: tube.siteId,
+          armId: tube.armId,
+          ...(tube.cohortId ? { cohortId: tube.cohortId } : {}),
           visitId: tube.visitId,
           visitName: tube.visitName,
           tubeCode: tube.tubeCode,
@@ -464,6 +566,8 @@ function runSingleIteration(
             {
               id: child.id,
               parentTubeId: child.parentTubeId,
+              armId: child.armId,
+              ...(child.cohortId ? { cohortId: child.cohortId } : {}),
               destinationId: child.destinationId,
               isAliquot: false,
               label: child.aliquotLabel,
@@ -535,14 +639,24 @@ function runSingleIteration(
         anyPostSplitLoss = true;
         postSplitLostTotal++;
         destPostSplitLost[child.destinationId]++;
+        armPostSplitLost[child.armId] = (armPostSplitLost[child.armId] ?? 0) + 1;
+        if (child.cohortId) {
+          cohortPostSplitLost[child.cohortId] = (cohortPostSplitLost[child.cohortId] ?? 0) + 1;
+        }
         if (wt) {
           wt.postSplitLostAliquots++;
           wt.lostByDestination[child.destinationId]++;
+          wt.lostByArm[child.armId] = (wt.lostByArm[child.armId] ?? 0) + 1;
+          if (child.cohortId) {
+            wt.lostByCohort[child.cohortId] = (wt.lostByCohort[child.cohortId] ?? 0) + 1;
+          }
         }
         if (captureTrace) {
           tracedChildren.push({
             id: child.id,
             parentTubeId: child.parentTubeId,
+            armId: child.armId,
+            ...(child.cohortId ? { cohortId: child.cohortId } : {}),
             destinationId: child.destinationId,
             isAliquot: true,
             label: child.aliquotLabel,
@@ -558,14 +672,24 @@ function runSingleIteration(
         usableTotal++;
         destUsable[child.destinationId]++;
         tubeUsable[tube.tubeCode] = (tubeUsable[tube.tubeCode] ?? 0) + 1;
+        armUsable[child.armId] = (armUsable[child.armId] ?? 0) + 1;
+        if (child.cohortId) {
+          cohortUsable[child.cohortId] = (cohortUsable[child.cohortId] ?? 0) + 1;
+        }
         if (wt) {
           wt.usableItems++;
           wt.usableByDestination[child.destinationId]++;
+          wt.usableByArm[child.armId] = (wt.usableByArm[child.armId] ?? 0) + 1;
+          if (child.cohortId) {
+            wt.usableByCohort[child.cohortId] = (wt.usableByCohort[child.cohortId] ?? 0) + 1;
+          }
         }
         if (captureTrace) {
           tracedChildren.push({
             id: child.id,
             parentTubeId: child.parentTubeId,
+            armId: child.armId,
+            ...(child.cohortId ? { cohortId: child.cohortId } : {}),
             destinationId: child.destinationId,
             isAliquot: true,
             label: child.aliquotLabel,
@@ -585,6 +709,8 @@ function runSingleIteration(
         id: tube.id,
         subjectId: tube.subjectId,
         siteId: tube.siteId,
+        armId: tube.armId,
+        ...(tube.cohortId ? { cohortId: tube.cohortId } : {}),
         visitId: tube.visitId,
         visitName: tube.visitName,
         tubeCode: tube.tubeCode,
@@ -605,6 +731,44 @@ function runSingleIteration(
 
   for (const tube of forecast.primaryTubes) {
     evaluatePrimaryTube(tube);
+  }
+
+  const shipmentArmSets = new Map<string, Set<string>>();
+  const shipmentCohortSets = new Map<string, Set<string>>();
+  if (captureTrace) {
+    for (const tube of forecast.primaryTubes) {
+      let arms = shipmentArmSets.get(tube.inboundShipmentKey);
+      if (!arms) {
+        arms = new Set();
+        shipmentArmSets.set(tube.inboundShipmentKey, arms);
+      }
+      arms.add(tube.armId);
+      if (tube.cohortId) {
+        let cohorts = shipmentCohortSets.get(tube.inboundShipmentKey);
+        if (!cohorts) {
+          cohorts = new Set();
+          shipmentCohortSets.set(tube.inboundShipmentKey, cohorts);
+        }
+        cohorts.add(tube.cohortId);
+      }
+      for (const child of tube.childItems) {
+        if (!child.outboundShipmentKey) continue;
+        let outArms = shipmentArmSets.get(child.outboundShipmentKey);
+        if (!outArms) {
+          outArms = new Set();
+          shipmentArmSets.set(child.outboundShipmentKey, outArms);
+        }
+        outArms.add(child.armId);
+        if (child.cohortId) {
+          let outCohorts = shipmentCohortSets.get(child.outboundShipmentKey);
+          if (!outCohorts) {
+            outCohorts = new Set();
+            shipmentCohortSets.set(child.outboundShipmentKey, outCohorts);
+          }
+          outCohorts.add(child.cohortId);
+        }
+      }
+    }
   }
 
   let shipmentsDispatched = 0;
@@ -635,6 +799,8 @@ function runSingleIteration(
         destinationId: ship.destinationId,
         destinationLabel: ship.destinationLabel,
         siteId: ship.siteId,
+        armIds: [...(shipmentArmSets.get(ship.key) ?? [])],
+        cohortIds: [...(shipmentCohortSets.get(ship.key) ?? [])],
         weekIndex: ship.weekIndex,
         weekStartDate: ship.weekStartDate,
         storageConditions: ship.storageConditions,
@@ -658,6 +824,12 @@ function runSingleIteration(
       destPreSplitLost,
       destPostSplitLost,
       tubeUsable,
+      armUsable,
+      armPreSplitLost,
+      armPostSplitLost,
+      cohortUsable,
+      cohortPreSplitLost,
+      cohortPostSplitLost,
       failMissed,
       failStorage,
       failTransit,
@@ -676,7 +848,7 @@ function runSingleIteration(
 }
 
 export function runMonteCarloSimulation(
-  study: StudyPlan,
+  study: StudyPlan | StudyPlanV2,
   forecast: ForecastResult,
   assumptions: LossAssumptions
 ): SimulationResult {
@@ -707,13 +879,43 @@ export function runMonteCarloSimulation(
   for (const tt of study.tubeTypes) {
     plannedItemsByTubeCode[tt.code] = 0;
   }
+  const plannedItemsByArm: Record<string, number> = {};
+  for (const arm of forecast.arms) {
+    plannedItemsByArm[arm.id] = 0;
+  }
+  const plannedItemsByCohort: Record<string, number> = {};
+  for (const cohort of forecast.cohorts) {
+    plannedItemsByCohort[cohort.id] = 0;
+  }
   for (const item of forecast.destinationItems) {
     plannedItemsByTubeCode[item.tubeCode] = (plannedItemsByTubeCode[item.tubeCode] ?? 0) + 1;
+    plannedItemsByArm[item.armId] = (plannedItemsByArm[item.armId] ?? 0) + 1;
+    if (item.cohortId) {
+      plannedItemsByCohort[item.cohortId] = (plannedItemsByCohort[item.cohortId] ?? 0) + 1;
+    }
   }
 
   const tubeUsableDist: Record<string, number[]> = {};
   for (const tt of study.tubeTypes) {
     tubeUsableDist[tt.code] = new Array(iterations);
+  }
+
+  const armUsableDist: Record<string, number[]> = {};
+  const armPreSplitDist: Record<string, number[]> = {};
+  const armPostSplitDist: Record<string, number[]> = {};
+  for (const arm of forecast.arms) {
+    armUsableDist[arm.id] = new Array(iterations);
+    armPreSplitDist[arm.id] = new Array(iterations);
+    armPostSplitDist[arm.id] = new Array(iterations);
+  }
+
+  const cohortUsableDist: Record<string, number[]> = {};
+  const cohortPreSplitDist: Record<string, number[]> = {};
+  const cohortPostSplitDist: Record<string, number[]> = {};
+  for (const cohort of forecast.cohorts) {
+    cohortUsableDist[cohort.id] = new Array(iterations);
+    cohortPreSplitDist[cohort.id] = new Array(iterations);
+    cohortPostSplitDist[cohort.id] = new Array(iterations);
   }
 
   for (let i = 0; i < iterations; i++) {
@@ -737,6 +939,16 @@ export function runMonteCarloSimulation(
     }
     for (const tt of study.tubeTypes) {
       tubeUsableDist[tt.code][i] = evalStats.tubeUsable[tt.code] ?? 0;
+    }
+    for (const arm of forecast.arms) {
+      armUsableDist[arm.id][i] = evalStats.armUsable[arm.id] ?? 0;
+      armPreSplitDist[arm.id][i] = evalStats.armPreSplitLost[arm.id] ?? 0;
+      armPostSplitDist[arm.id][i] = evalStats.armPostSplitLost[arm.id] ?? 0;
+    }
+    for (const cohort of forecast.cohorts) {
+      cohortUsableDist[cohort.id][i] = evalStats.cohortUsable[cohort.id] ?? 0;
+      cohortPreSplitDist[cohort.id][i] = evalStats.cohortPreSplitLost[cohort.id] ?? 0;
+      cohortPostSplitDist[cohort.id][i] = evalStats.cohortPostSplitLost[cohort.id] ?? 0;
     }
   }
 
@@ -784,6 +996,35 @@ export function runMonteCarloSimulation(
     };
   });
 
+  const byArm: PopulationOutcomeSummary[] = forecast.arms.map((arm) => {
+    const planned = plannedItemsByArm[arm.id] ?? 0;
+    const usable = summarizeDistribution(armUsableDist[arm.id]);
+    return {
+      id: arm.id,
+      name: arm.name,
+      plannedItems: planned,
+      usable,
+      preSplitCascadeLost: summarizeDistribution(armPreSplitDist[arm.id]),
+      postSplitLost: summarizeDistribution(armPostSplitDist[arm.id]),
+      yieldPctP50: planned > 0 ? (usable.p50 / planned) * 100 : 0,
+    };
+  });
+
+  const byCohort: PopulationOutcomeSummary[] = forecast.cohorts.map((cohort) => {
+    const planned = plannedItemsByCohort[cohort.id] ?? 0;
+    const usable = summarizeDistribution(cohortUsableDist[cohort.id]);
+    return {
+      id: cohort.id,
+      name: cohort.name,
+      ...(cohort.armId ? { armId: cohort.armId } : {}),
+      plannedItems: planned,
+      usable,
+      preSplitCascadeLost: summarizeDistribution(cohortPreSplitDist[cohort.id]),
+      postSplitLost: summarizeDistribution(cohortPostSplitDist[cohort.id]),
+      yieldPctP50: planned > 0 ? (usable.p50 / planned) * 100 : 0,
+    };
+  });
+
   return {
     iterations,
     seed: assumptions.seed,
@@ -797,6 +1038,8 @@ export function runMonteCarloSimulation(
     overallYieldPctP50,
     byDestination,
     byTubeCode,
+    byArm,
+    byCohort,
     failureBreakdown: {
       missedCollection: summarizeDistribution(failMissedDist),
       improperStorage: summarizeDistribution(failStorageDist),
