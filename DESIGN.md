@@ -18,7 +18,7 @@ It replaces the earlier record of the current look. The current implementation i
 
 Kit Forecast should feel like a quiet, dense analytics dashboard: a near-white canvas, hairline borders instead of shadows, compact monochrome type, and one blue used only for links, focus, and highlights. Primary actions are near-black filled buttons. Charts stay calm, with one clear series emphasis and light grid lines.
 
-- **Dub** (primary) sets the dashboard, table, control, and header style: compact spacing, hairline `#e5e5e5` borders, 8px buttons, 12px cards, pill tags, and medium-weight headings.
+- **Dub** (primary) sets the dashboard, table, control, and header style: compact spacing, hairline `#e5e5e5` borders, pill-shaped buttons, 12px cards, pill tags, and medium-weight headings.
 - **Graphy** (secondary) sets the chart style: a soft gray canvas behind white chart cards, hairline chart borders, light grid lines, and a single saturated blue for the emphasized series.
 
 Both references are used as visual direction only. No proprietary assets, logos, illustrations, or fonts from either reference are copied. Satoshi (Dub) and Aeonik (Graphy) are not free, so the target uses Inter, which both references list as a fallback.
@@ -29,19 +29,19 @@ Light theme only. `html` keeps `color-scheme: light`.
 
 | Role | Target value | Token | Notes |
 |---|---|---|---|
-| Page canvas | `#fafafa` | `--hero-canvas` (preview); target `--bg-page` | Near-white, replaces `#f5f7f8` |
+| Page canvas | `#fafafa` | `--bg-page` | Near-white, replaces `#f5f7f8` |
 | Card and control surface | `#ffffff` | `--bg-surface` | Unchanged |
-| Subtle surface, hover, nested panels | `#f5f5f5` | `--hero-subtle`; target `--bg-subtle` | Replaces `#f1f5f9` |
-| Selected row | `#f5f5f5` with a 2px `#2563eb` left edge, plus the existing text cue | target | Selection is never shown by color alone |
-| Primary text and headings | `#171717` | `--hero-text` | |
-| High-emphasis text, primary button fill | `#0a0a0a` / `#171717` | `--hero-ink`, `--hero-action` | |
-| Secondary text, labels, table headers | `#525252` | `--hero-text-secondary` | |
-| Muted text, hints, metadata, axis labels | `#666666` | `--hero-text-muted` | Dub's `#737373` is only 4.35:1 on `#f5f5f5`, so the target darkens it |
-| Hairline border (cards, tables, dividers) | `#e5e5e5` | `--hero-border` | Replaces shadows as the main container edge |
-| Control border (inputs, secondary buttons) | `#d4d4d4` | `--hero-border-strong` | Decorative edge; inputs also keep their label |
-| Accent (links, active states, highlights) | `#2563eb` | `--hero-accent` | Never a large background fill |
-| Focus ring | `#1d4ed8` | `--hero-focus` | 2px solid, 2px offset |
-| Primary filled button | `#171717` fill, `#ffffff` text; hover `#0a0a0a` | `--hero-action` | One per surface |
+| Subtle surface, hover, nested panels | `#f5f5f5` | `--bg-subtle` | Replaces `#f1f5f9` |
+| Selected row or dropzone with a file | `#eff6ff` | `--bg-selected` | Selection is never shown by color alone |
+| Primary text and headings | `#171717` | `--text-primary` | |
+| High-emphasis text, primary button fill | `#0a0a0a` / `#171717` | `--action` (fill), hover `--action-hover` `#0a0a0a` | |
+| Secondary text, labels, table headers | `#525252` | `--text-secondary` | |
+| Muted text, hints, metadata, axis labels | `#666666` | `--text-muted` | Dub's `#737373` is only 4.35:1 on `#f5f5f5`, so the target darkens it |
+| Hairline border (cards, tables, dividers) | `#e5e5e5` | `--border-subtle`; card edge via `--shadow-card: 0 0 0 1px #e5e5e5` | Replaces shadows as the main container edge |
+| Control border (inputs, secondary buttons) | `#d4d4d4` | `--border-strong` | Decorative edge; inputs also keep their label |
+| Accent (links, active states, highlights, sliders) | `#2563eb` | `--accent` | Never a large background fill |
+| Focus ring, link text | `#1d4ed8` | `--focus-ring`; `--accent-hover` | 2px solid, 2px offset |
+| Primary filled button | `#171717` fill, `#ffffff` text; hover `#0a0a0a` | `--action` | One per surface |
 | Usable / success | `#0f766e` on `#ecfdf5` | `--usable` | Kept, with text labels |
 | Warning / loss | `#c2410c` on `#fff7ed` | `--loss` | Kept, with text labels |
 
@@ -72,17 +72,17 @@ Status colors stay as they are because they already pass AA and carry written la
 - **Base unit:** 4px. **Scale:** 4, 8, 12, 16, 20, 24, 32, 40px (the existing `--space-*` tokens).
 - **Density:** compact. Element gap 8px, card padding 16px, gap between cards 12–16px, gap between page sections 24px on desktop and 16px on mobile.
 - **Content width:** 1200px maximum for the dashboard column, down from 1440px, so tables and charts stay readable. Expanded time-lapse view stays full-bleed.
-- **Radii:** inputs 6px, buttons 8px, cards 12px, large panels 16px, badges and pills 999px. Nested radii stay concentric (inner radius ≤ outer radius).
+- **Radii:** inputs 6px, buttons pill-shaped (999px, `--radius-button`), cards 12px, large panels 16px, badges and pills 999px. Nested radii stay concentric (inner radius ≤ outer radius).
 - **Elevation:** 1px `#e5e5e5` borders define cards, tables, and panels. Shadows are kept only for overlays such as the modal (`--shadow-modal`).
 
 ## Buttons and controls (target)
 
 | Control | Target |
 |---|---|
-| Filled primary | `#171717` background, white text, 8px radius, at least 44px high, 0 14px padding, weight 500 |
-| Secondary | White background, 1px `#d4d4d4` border, `#171717` text, 8px radius, at least 44px high |
-| Ghost | Transparent, `#525252` text; hover `#f5f5f5` background and `#171717` text |
-| Link button | `#2563eb` text, underlined |
+| Filled primary | `#171717` background, white text, pill shape (999px radius), at least 44px high, 0 14px padding, weight 500 |
+| Secondary | White background, 1px `#d4d4d4` border, `#171717` text, pill shape (999px radius), at least 44px high |
+| Ghost | Transparent, pill shape (999px radius), `#525252` text; hover `#f5f5f5` background and `#171717` text |
+| Link button and links | `#1d4ed8` text, underlined |
 | Inputs and selects | White background, 1px `#d4d4d4` border, 6px radius, 16px text, at least 44px high |
 | Segmented controls | `#f5f5f5` track, active segment white with a hairline border |
 | Badges and tags | Pill shape, `#f5f5f5` background, 1px `#e5e5e5` edge, `#525252` text, 12px |
@@ -152,21 +152,29 @@ Other requirements:
 
 ## Scope
 
-**Built in the hero preview PR (M7-21):**
+**Built in PR #38 (M7-21):**
 
-- The entry (setup) screen header becomes the slim light Dub-style bar: white background, hairline bottom border, 32px mark, 20px weight-500 title, quiet badge, and muted subtitle.
-- The planning notice on the entry screen becomes a small muted line instead of a floating card overlapping the dark band.
-- The entry screen step pills become compact hairline pills, with the current step in near-black.
-- New `--hero-*` tokens hold the target values. Existing global tokens are unchanged.
+- `DESIGN.md` rewritten as the Dub/Graphy target.
+- First preview (head `78be262`): the entry screen header, planning notice, and step pills only. That was too subtle, because nothing below the header changed.
+- Second pass: the target tokens are now the global values.
+  - Palette: `--bg-page` `#fafafa`, `--bg-subtle` `#f5f5f5`, `--bg-selected` `#eff6ff`, text `#171717` / `#525252` / `#666666`, accent `#2563eb`, borders `#e5e5e5` / `#d4d4d4`.
+  - Type: `--font-sans` starts with Inter, with the existing system stack as fallback. No web font is loaded, as before. Card titles, KPI values, and table headers use weight 500.
+  - Radii: cards 12px (`--radius-outer`), 8px (`--radius-inner`), inputs 6px (`--radius-sm`).
+  - Cards, KPI cards, and the playback bar use a 1px `#e5e5e5` edge instead of layered shadows.
+  - Buttons are pill-shaped: near-black filled primary (`--action`), hairline secondary, ghost.
+  - Focus rings use `#1d4ed8` (`--focus-ring`).
+  - Chart borders and grid lines use `#d4d4d4` and `#e5e5e5`. The series palette is unchanged.
+  - `theme-color` is `#ffffff`.
+- The setup screen is restyled: both setup cards, the dropzone (`#f5f5f5` with a dashed `#d4d4d4` border), the near-black pill submit button, pill demo and JSON buttons, inputs and sliders, and the privacy panel (white card with a hairline border).
+- The review and simulator screens use the light header, the muted planning-notice line, hairline step pills, and the new cards, buttons, and inputs.
 - On mobile, each step arrow stays with the pill before it when the steps wrap.
 
 **Follow-ups, after Mike reviews the preview:**
 
-- Apply the target palette, type, radii, borders, and buttons to the setup cards, forms, review screen, and simulator.
-- Move the review and simulator headers to the light header.
-- Change the global tokens (`--bg-page`, `--bg-subtle`, text colors, radii) to the target values and update `theme-color`.
 - Self-host Inter.
-- Restyle charts to the Graphy direction.
+- Apply the 1200px content width and any denser table spacing from the Dub target.
+- Restyle charts further toward the Graphy direction, if Mike wants it.
+- The earlier `--hero-*` preview tokens remain declared but are no longer needed.
 
 ## What to avoid
 
