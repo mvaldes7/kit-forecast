@@ -13,8 +13,16 @@ import {
 } from "../study/flagHandling";
 import { asStudyPlanV1, parseStudyJsonText } from "../study/parseStudy";
 import { applyDraftUpdate, isDraftRecord, parseDraftRecord } from "../study/reviewDraft";
+import {
+  computePopulationDiagnostics,
+  isV2Draft,
+  removeUnresolvedRule,
+  unresolvedRuleList,
+} from "../study/reviewDraftV2";
+import type { UnresolvedRule } from "../study/schemaV2";
 import type { EnrollmentParams, StudyPlan, StudyValidationError } from "../study/types";
 import { ExtractedPlanEditor } from "./ExtractedPlanEditor";
+import { PopulationReviewEditor } from "./PopulationReviewEditor";
 
 interface ExtractionReviewPanelProps {
   extraction: StudyExtractionResult;
@@ -72,6 +80,7 @@ export function ExtractionReviewPanel({
   const [draftText, setDraftText] = useState<string>(initialText);
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const [acceptedFlagKeys, setAcceptedFlagKeys] = useState<Set<string>>(() => new Set());
+  const [v2Approved, setV2Approved] = useState(false);
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
   const [highlightVisitIndex, setHighlightVisitIndex] = useState<number | null>(null);
   const [highlightTubeIndex, setHighlightTubeIndex] = useState<number | null>(null);
@@ -82,6 +91,7 @@ export function ExtractionReviewPanel({
     setDraftText(initialText);
     setSubmitAttempted(false);
     setAcceptedFlagKeys(new Set());
+    setV2Approved(false);
     setShowDiscardConfirm(false);
     setHighlightVisitIndex(null);
     setHighlightTubeIndex(null);
@@ -110,20 +120,46 @@ export function ExtractionReviewPanel({
   }, [rawParsed, initialDraftObj, draftText, initialText]);
 
   const isEditedByUser = editedPaths.length > 0;
-  const parsed = useMemo(() => asStudyPlanV1(parseStudyJsonText(draftText)), [draftText]);
-  const validationErrors: StudyValidationError[] = parsed.ok ? [] : parsed.errors;
+  const parsedAny = useMemo(() => parseStudyJsonText(draftText), [draftText]);
+  const parsed = useMemo(() => asStudyPlanV1(parsedAny), [parsedAny]);
+  const v2Parsed = parsedAny.ok && parsedAny.schemaVersion === 2 ? parsedAny.study : null;
+  const validationErrors: StudyValidationError[] = parsedAny.ok ? [] : parsedAny.errors;
   const draftRecord = useMemo(() => {
     if (rawParsed.ok && isDraftRecord(rawParsed.value)) return rawParsed.value;
     return parseDraftRecord(draftText);
   }, [rawParsed, draftText]);
+  const isV2 = Boolean(draftRecord && isV2Draft(draftRecord)) || v2Parsed !== null;
+
+  const populationDiagnostics = useMemo(() => {
+    if (!isV2 || !draftRecord) return null;
+    return computePopulationDiagnostics(draftRecord, parsedAny);
+  }, [isV2, draftRecord, parsedAny]);
+
+  const unresolvedRules: UnresolvedRule[] = useMemo(() => {
+    if (!isV2) return [];
+    if (v2Parsed) return v2Parsed.unresolvedRules;
+    if (!draftRecord) return [];
+    const raw = unresolvedRuleList(draftRecord) ?? [];
+    return raw.filter(
+      (item): item is UnresolvedRule =>
+        isDraftRecord(item) &&
+        typeof item.ruleId === "string" &&
+        typeof item.reason === "string" &&
+        typeof item.message === "string"
+    );
+  }, [isV2, v2Parsed, draftRecord]);
 
   const handleDraftChange = (nextText: string) => {
     setDraftText(nextText);
+    setV2Approved(false);
   };
 
   const handlePatch = (updater: (draft: Record<string, unknown>) => void) => {
     const next = applyDraftUpdate(draftText, updater);
-    if (next) setDraftText(next);
+    if (next) {
+      setDraftText(next);
+      setV2Approved(false);
+    }
   };
 
   const currentDraft = rawParsed.ok ? rawParsed.value : undefined;
@@ -135,7 +171,12 @@ export function ExtractionReviewPanel({
     currentDraft
   );
   const hasFlags = extraction.uncertainFields.length > 0;
-  const canApprove = parsed.ok && openFlagCount === 0;
+  const canApproveV1 = parsed.ok && openFlagCount === 0;
+  const canApproveV2 =
+    Boolean(v2Parsed) &&
+    openFlagCount === 0 &&
+    unresolvedRules.length === 0 &&
+    Boolean(populationDiagnostics?.isAllocationBalanced);
 
   const handleRequestBack = () => {
     if (isEditedByUser) {
@@ -147,8 +188,28 @@ export function ExtractionReviewPanel({
 
   const handleApprove = () => {
     setSubmitAttempted(true);
-    if (!parsed.ok || !canApprove) return;
+    if (!parsed.ok || !canApproveV1) return;
     onApproveStudy(parsed.study, editedPaths);
+  };
+
+  const handleApproveV2 = () => {
+    setSubmitAttempted(true);
+    if (!canApproveV2) return;
+    setV2Approved(true);
+  };
+
+  const handleDownloadV2Json = () => {
+    const blob = new Blob([draftText], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const code =
+      typeof draftRecord?.studyCode === "string" && draftRecord.studyCode.trim()
+        ? draftRecord.studyCode.trim()
+        : "study-v2";
+    a.href = url;
+    a.download = `${code}-reviewed-v2.json`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const acceptFlag = (key: string) => {
@@ -188,15 +249,19 @@ export function ExtractionReviewPanel({
 
     const id =
       fieldElementIdFromPath(flag.path) ??
-      (target === "visits"
-        ? visitIndex !== null
-          ? `review-visit-${visitIndex}`
-          : "review-visits"
-        : target === "tubeTypes"
-          ? tubeIndex !== null
-            ? `review-tube-${tubeIndex}`
-            : "review-tube-types"
-          : "review-json-textarea");
+      (target === "populations"
+        ? "review-populations"
+        : target === "unresolved"
+          ? "review-unresolved"
+          : target === "visits"
+            ? visitIndex !== null
+              ? `review-visit-${visitIndex}`
+              : "review-visits"
+            : target === "tubeTypes"
+              ? tubeIndex !== null
+                ? `review-tube-${tubeIndex}`
+                : "review-tube-types"
+              : "review-json-textarea");
 
     window.requestAnimationFrame(() => {
       const el = document.getElementById(id);
@@ -437,6 +502,74 @@ export function ExtractionReviewPanel({
           )}
         </div>
 
+        {isV2 && unresolvedRules.length > 0 ? (
+          <div id="review-unresolved" className="review-section">
+            <h3 className="review-subheading">
+              Unresolved population &amp; applicability conditions ({unresolvedRules.length})
+            </h3>
+            <p className="field-hint">
+              These extracted statements could not be safely resolved and are excluded from being
+              treated as shared. Fix the condition in the schedule or population editors, or resolve
+              and remove authored items below before approving.
+            </p>
+            <ul className="flag-list">
+              {unresolvedRules.map((rule, idx) => {
+                const authoredList = draftRecord ? unresolvedRuleList(draftRecord) ?? [] : [];
+                const authoredIdx = authoredList.findIndex(
+                  (item) =>
+                    isDraftRecord(item) &&
+                    item.ruleId === rule.ruleId &&
+                    item.reason === rule.reason &&
+                    item.message === rule.message
+                );
+                return (
+                  <li
+                    key={`${rule.ruleId}-${rule.reason}-${idx}`}
+                    id={`review-unresolved-${idx}`}
+                    className="flag-card"
+                  >
+                    <div className="flag-card-top">
+                      <code className="mono-id" translate="no">
+                        {rule.ruleId}
+                      </code>
+                      <span className="status-chip status-warn">{rule.reason}</span>
+                    </div>
+                    <p className="flag-reason">{rule.message}</p>
+                    {rule.citation ? (
+                      <p className="citation-excerpt">
+                        {rule.citation.page ? `Page ${rule.citation.page}: ` : ""}“
+                        {rule.citation.excerpt}”
+                      </p>
+                    ) : null}
+                    {authoredIdx >= 0 ? (
+                      <div className="flag-card-actions">
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          onClick={() =>
+                            handlePatch((next) => removeUnresolvedRule(next, authoredIdx))
+                          }
+                        >
+                          Mark resolved &amp; remove
+                        </button>
+                      </div>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ) : null}
+
+        {isV2 && draftRecord && populationDiagnostics ? (
+          <PopulationReviewEditor
+            draft={draftRecord}
+            editedPaths={editedPaths}
+            diagnostics={populationDiagnostics}
+            onPatch={handlePatch}
+          />
+        ) : null}
+
         {draftRecord ? (
           <ExtractedPlanEditor
             draft={draftRecord}
@@ -467,8 +600,8 @@ export function ExtractionReviewPanel({
             >
               {validationErrors.length === 0
                 ? isEditedByUser
-                  ? `Schema valid (${editedPaths.length} edited)`
-                  : "Schema valid"
+                  ? `Schema valid${isV2 ? " (v2)" : ""} (${editedPaths.length} edited)`
+                  : `Schema valid${isV2 ? " (v2)" : ""}`
                 : `${validationErrors.length} validation error${validationErrors.length === 1 ? "" : "s"}`}
             </span>
           </div>
@@ -502,7 +635,8 @@ export function ExtractionReviewPanel({
               <strong>
                 {openFlagCount} flagged item{openFlagCount === 1 ? "" : "s"} still need a decision:
               </strong>{" "}
-              accept each as extracted, or edit the field in the visit, tube, or JSON editors.
+              accept each as extracted, or edit the field in the population, visit, tube, or JSON
+              editors.
             </p>
             <button type="button" className="btn btn-secondary" onClick={acceptRemainingFlags}>
               Accept remaining flags
@@ -510,26 +644,62 @@ export function ExtractionReviewPanel({
           </div>
         ) : null}
 
+        {isV2 && v2Approved ? (
+          <div className="v2-approved-banner" role="status" aria-live="polite">
+            <div>
+              <strong>Reviewed StudyPlan v2 approved</strong>
+              <p className="field-hint">
+                Populations, allocations, and applicability rules are verified. Multi-arm simulation
+                is scheduled for M8-5; download the reviewed JSON to keep this approved plan.
+              </p>
+            </div>
+            <button type="button" className="btn btn-secondary" onClick={handleDownloadV2Json}>
+              Download approved v2 JSON
+            </button>
+          </div>
+        ) : null}
+
         <div className="review-footer">
           <p className="field-hint">
-            {submitAttempted && !parsed.ok
-              ? "Resolve the schema validation errors above before running the simulation."
-              : hasFlags && openFlagCount > 0
-                ? "Handle the flagged items above to enable approval."
-                : "Simulation results are only finalized after you approve this reviewed study plan."}
+            {isV2
+              ? !v2Parsed
+                ? "Resolve the schema validation errors above before approving this v2 plan."
+                : openFlagCount > 0
+                  ? "Handle the flagged items above to enable approval."
+                  : unresolvedRules.length > 0
+                    ? "Resolve all unresolved population or applicability conditions before approving."
+                    : !populationDiagnostics?.isAllocationBalanced
+                      ? "Reconcile enrollment allocations to match the target total before approving."
+                      : "This StudyPlan v2 draft is ready for approval. The current simulator runs schemaVersion 1 only (multi-arm engine: M8-5)."
+              : submitAttempted && !parsed.ok
+                ? "Resolve the schema validation errors above before running the simulation."
+                : hasFlags && openFlagCount > 0
+                  ? "Handle the flagged items above to enable approval."
+                  : "Simulation results are only finalized after you approve this reviewed study plan."}
           </p>
           <div className="modal-footer-actions">
             <button type="button" className="btn btn-ghost" onClick={handleRequestBack}>
               Cancel
             </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={!canApprove}
-              onClick={handleApprove}
-            >
-              Approve &amp; open simulator
-            </button>
+            {isV2 ? (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={!canApproveV2 || v2Approved}
+                onClick={handleApproveV2}
+              >
+                {v2Approved ? "Approved (v2)" : "Approve reviewed v2 plan"}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={!canApproveV1}
+                onClick={handleApprove}
+              >
+                Approve &amp; open simulator
+              </button>
+            )}
           </div>
         </div>
       </section>

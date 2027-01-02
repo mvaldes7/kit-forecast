@@ -1,6 +1,6 @@
 import type { UncertainField } from "./extraction.js";
 
-export type FlagEditorTarget = "visits" | "tubeTypes" | "json";
+export type FlagEditorTarget = "populations" | "visits" | "tubeTypes" | "unresolved" | "json";
 export type FlagStatus = "open" | "accepted" | "corrected";
 
 /**
@@ -52,9 +52,10 @@ function tokenizePath(path: string): PathSeg[] {
 }
 
 /** Array keys whose items have a stable identity field. */
-function identityFieldForArrayKey(key: string): "id" | "code" | null {
-  if (key === "visits" || key === "aliquots") return "id";
+function identityFieldForArrayKey(key: string): "id" | "code" | "ruleId" | null {
+  if (key === "visits" || key === "aliquots" || key === "arms" || key === "cohorts") return "id";
   if (key === "tubeTypes") return "code";
+  if (key === "scheduleRules") return "ruleId";
   return null;
 }
 
@@ -71,7 +72,7 @@ function jsonEqual(a: unknown, b: unknown): boolean {
 function isPlausibleIdentityRename(
   origItem: Record<string, unknown>,
   candidate: Record<string, unknown>,
-  identityField: "id" | "code",
+  identityField: "id" | "code" | "ruleId",
   flaggedContinuationKey: string | undefined
 ): boolean {
   const keys = new Set([...Object.keys(origItem), ...Object.keys(candidate)]);
@@ -82,8 +83,8 @@ function isPlausibleIdentityRename(
 
 /**
  * Find the current item that corresponds to `origArr[index]`.
- * Visits/aliquots/tube types match by `id`/`code`, then same index when
- * length is unchanged and the slot still looks like an in-place rename.
+ * Visits/aliquots/tube types/arms/cohorts/scheduleRules match by `id`/`code`/`ruleId`,
+ * then same index when length is unchanged and the slot still looks like an in-place rename.
  * Collections stay on the original slot: same index if the array was not
  * spliced (including a tubeCode edit), or same index still holding the
  * original tubeCode after an add.
@@ -248,9 +249,24 @@ export function resolveFlagStatus(
 export function flagEditorTarget(path: string): FlagEditorTarget {
   const normalized = normalizeStudyPath(path);
   if (
+    normalized === "populations" ||
+    normalized.startsWith("populations.") ||
+    normalized === "allocations" ||
+    normalized.startsWith("allocations[") ||
+    normalized === "arms" ||
+    normalized.startsWith("arms[") ||
+    normalized === "cohorts" ||
+    normalized.startsWith("cohorts[")
+  ) {
+    return "populations";
+  }
+  if (
     normalized === "visits" ||
     normalized.startsWith("visits[") ||
-    normalized.startsWith("visits.")
+    normalized.startsWith("visits.") ||
+    normalized === "scheduleRules" ||
+    normalized.startsWith("scheduleRules[") ||
+    normalized.startsWith("scheduleRules.")
   ) {
     return "visits";
   }
@@ -261,11 +277,17 @@ export function flagEditorTarget(path: string): FlagEditorTarget {
   ) {
     return "tubeTypes";
   }
+  if (
+    normalized === "unresolvedRules" ||
+    normalized.startsWith("unresolvedRules[")
+  ) {
+    return "unresolved";
+  }
   return "json";
 }
 
 export function visitIndexFromPath(path: string): number | null {
-  const match = normalizeStudyPath(path).match(/^visits\[(\d+)\]/);
+  const match = normalizeStudyPath(path).match(/^(?:visits|scheduleRules)\[(\d+)\]/);
   if (!match) return null;
   const index = Number(match[1]);
   return Number.isInteger(index) ? index : null;
@@ -273,12 +295,55 @@ export function visitIndexFromPath(path: string): number | null {
 
 /**
  * DOM id of the structured editor control that best matches a flag path.
- * Falls back to the visit/tube card when the leaf is not a dedicated input.
+ * Falls back to the visit/tube/population card when the leaf is not a dedicated input.
  */
 export function fieldElementIdFromPath(path: string): string | null {
   const normalized = normalizeStudyPath(path);
+  const armMatch = normalized.match(/^populations\.arms\[(\d+)\](?:\.(.+))?$/);
+  if (armMatch) {
+    const idx = armMatch[1];
+    const rest = armMatch[2] ?? "";
+    if (rest === "name") return `review-arm-${idx}-name`;
+    if (rest === "description") return `review-arm-${idx}-desc`;
+    return `review-arm-${idx}-id`;
+  }
+
+  const cohortMatch = normalized.match(/^populations\.cohorts\[(\d+)\](?:\.(.+))?$/);
+  if (cohortMatch) {
+    const idx = cohortMatch[1];
+    const rest = cohortMatch[2] ?? "";
+    if (rest === "name") return `review-cohort-${idx}-name`;
+    if (rest === "armId") return `review-cohort-${idx}-arm`;
+    if (rest === "description") return `review-cohort-${idx}-desc`;
+    return `review-cohort-${idx}-id`;
+  }
+
+  const allocMatch = normalized.match(/^populations\.allocations\[(\d+)\](?:\.(.+))?$/);
+  if (allocMatch) {
+    const idx = allocMatch[1];
+    const rest = allocMatch[2] ?? "";
+    if (rest === "subjectCount" || rest === "proportion") return `review-alloc-${idx}-value`;
+    if (rest === "cohortId") return `review-alloc-${idx}-cohort`;
+    return `review-alloc-${idx}-arm`;
+  }
+
+  if (normalized === "populations.allocations" || normalized === "allocations") {
+    return "review-populations-allocations";
+  }
+  if (normalized === "populations") {
+    return "review-populations";
+  }
+
+  const unresolvedMatch = normalized.match(/^unresolvedRules\[(\d+)\]/);
+  if (unresolvedMatch) {
+    return `review-unresolved-${unresolvedMatch[1]}`;
+  }
+  if (normalized === "unresolvedRules") {
+    return "review-unresolved";
+  }
+
   const visitMatch = normalized.match(
-    /^visits\[(\d+)\](?:\.collections\[(\d+)\])?(?:\.routing\.aliquots\[(\d+)\])?(?:\.(.+))?$/
+    /^(?:visits|scheduleRules)\[(\d+)\](?:\.collections\[(\d+)\])?(?:\.routing\.aliquots\[(\d+)\])?(?:\.(.+))?$/
   );
   if (visitMatch) {
     const visitIndex = visitMatch[1];
@@ -307,6 +372,9 @@ export function fieldElementIdFromPath(path: string): string | null {
       return `review-aq-${visitIndex}-${collectionIndex}-${aliquotIndex}-id`;
     }
     if (collectionIndex !== undefined) {
+      if (rest.startsWith("applicability")) {
+        return `review-col-${visitIndex}-${collectionIndex}-applicability`;
+      }
       if (rest.startsWith("stabilityHours")) {
         return `review-col-${visitIndex}-${collectionIndex}-stability`;
       }
@@ -321,9 +389,10 @@ export function fieldElementIdFromPath(path: string): string | null {
       }
       return `review-col-${visitIndex}-${collectionIndex}-tube`;
     }
+    if (rest.startsWith("applicability")) return `review-visit-${visitIndex}-applicability`;
     if (rest === "dayOffset") return `review-visit-${visitIndex}-day`;
-    if (rest === "name") return `review-visit-${visitIndex}-name`;
-    if (rest === "id") return `review-visit-${visitIndex}-id`;
+    if (rest === "name" || rest === "visitName") return `review-visit-${visitIndex}-name`;
+    if (rest === "id" || rest === "visitId") return `review-visit-${visitIndex}-id`;
     if (rest === "isScreening") return `review-visit-${visitIndex}-screening`;
     return `review-visit-${visitIndex}-name`;
   }
