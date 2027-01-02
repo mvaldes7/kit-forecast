@@ -24,6 +24,7 @@
     0 12px 32px -8px rgba(15, 23, 42, 0.18);
 
   --text-inverse: #ffffff;
+  --bg-header: #0f172a;
   --text-header-muted: #94a3b8;
   --text-header-ghost: #cbd5e1;
   --bg-header-chip: #e6f2f8;
@@ -168,7 +169,7 @@ body {
     max(20px, env(safe-area-inset-top, 0px))
     0
     46px;
-  background: var(--text-primary);
+  background: var(--bg-header);
   color: var(--text-inverse);
 }
 
@@ -2370,8 +2371,7 @@ body {
 }
 
 
-/* Dub hero preview (M7-21): entry (setup) screen top section only.
-   Review and simulator keep the current dark header until the follow-up restyle. */
+/* Dub preview (M7-21): entry (setup) screen step pills. */
 :root {
   --hero-canvas: #fafafa;
   --hero-surface: #ffffff;
@@ -2387,71 +2387,6 @@ body {
   --hero-action-hover: #0a0a0a;
   --hero-focus: #1d4ed8;
   --font-hero: "Inter Variable", Inter, var(--font-sans);
-}
-
-.app-header.is-entry-hero {
-  padding:
-    max(12px, env(safe-area-inset-top, 0px))
-    0
-    12px;
-  background: var(--hero-surface);
-  color: var(--hero-text);
-  border-bottom: 1px solid var(--hero-border);
-  font-family: var(--font-hero);
-}
-
-.app-header.is-entry-hero :focus-visible {
-  outline: 2px solid var(--hero-focus);
-  outline-offset: 2px;
-}
-
-.app-header.is-entry-hero .brand-mark {
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-sm);
-  background: var(--hero-subtle);
-  color: var(--hero-ink);
-  box-shadow: inset 0 0 0 1px var(--hero-border);
-}
-
-.app-header.is-entry-hero .brand-mark svg {
-  width: 18px;
-  height: 18px;
-}
-
-.app-header.is-entry-hero .app-title {
-  font-size: 1.25rem;
-  font-weight: 500;
-  letter-spacing: -0.02em;
-  color: var(--hero-ink);
-}
-
-.app-header.is-entry-hero .app-subtitle {
-  margin-top: 2px;
-  font-size: var(--text-sm);
-  color: var(--hero-text-secondary);
-}
-
-.app-header.is-entry-hero .badge-neutral,
-.app-header.is-entry-hero .badge-accent,
-.app-header.is-entry-hero .study-pill {
-  background: var(--hero-subtle);
-  color: var(--hero-text-secondary);
-  box-shadow: inset 0 0 0 1px var(--hero-border);
-}
-
-.planning-notice-wrap.is-entry-hero {
-  margin: 12px auto 12px;
-  font-family: var(--font-hero);
-}
-
-.planning-notice-wrap.is-entry-hero .planning-notice {
-  padding: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  font-size: var(--text-xs);
-  color: var(--hero-text-muted);
 }
 
 .setup-stage .stage-stepper {
@@ -2480,13 +2415,6 @@ body {
 }
 
 @media (max-width: 640px) {
-  .app-header.is-entry-hero {
-    padding:
-      max(12px, env(safe-area-inset-top, 0px))
-      0
-      12px;
-  }
-
   .planning-notice-wrap.is-entry-hero {
     margin-bottom: 12px;
   }
@@ -2508,79 +2436,6 @@ body {
 
 :focus-visible {
   outline-color: var(--focus-ring);
-}
-
-/* Light slim header on every screen */
-.app-header {
-  padding:
-    max(12px, env(safe-area-inset-top, 0px))
-    0
-    12px;
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.app-header :focus-visible {
-  outline-color: var(--focus-ring);
-}
-
-.brand-mark {
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-inner);
-  background: var(--bg-subtle);
-  color: var(--text-primary);
-  box-shadow: inset 0 0 0 1px var(--border-subtle);
-}
-
-.brand-mark svg {
-  width: 18px;
-  height: 18px;
-}
-
-.app-title {
-  font-size: 1.25rem;
-  font-weight: 500;
-  color: #0a0a0a;
-}
-
-.app-subtitle {
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-}
-
-.app-header .study-pill,
-.app-header .badge-neutral,
-.app-header .badge-accent {
-  background: var(--bg-subtle);
-  color: var(--text-secondary);
-  box-shadow: inset 0 0 0 1px var(--border-subtle);
-}
-
-.app-header .badge-edited {
-  background: var(--bg-usable);
-  color: var(--usable);
-  border-color: rgba(15, 118, 110, 0.3);
-}
-
-.app-header .btn-secondary {
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  border-color: var(--border-strong);
-}
-
-.app-header .btn-secondary:hover:not(:disabled) {
-  background: var(--bg-subtle);
-}
-
-.app-header .btn-ghost {
-  color: var(--text-secondary);
-}
-
-.app-header .btn-ghost:hover:not(:disabled) {
-  background: var(--bg-subtle);
-  color: var(--text-primary);
 }
 
 .planning-notice-wrap {
@@ -2723,14 +2578,34 @@ body {
 }
 
 @media (max-width: 640px) {
-  .app-header {
-    padding:
-      max(12px, env(safe-area-inset-top, 0px))
-      0
-      12px;
-  }
-
   .planning-notice-wrap {
     margin-bottom: 12px;
   }
+}
+
+/* Original dark blue header restored on every screen (Mike, Jan 1, 2027). */
+.app-header .study-pill,
+.app-header .badge-neutral,
+.app-header .badge-accent {
+  box-shadow: none;
+}
+
+.app-header .brand-mark {
+  border-radius: 10px;
+  color: #0072b2;
+}
+
+/* Keep the mobile Parameters button distinct on the dark header. */
+.app-header .btn-primary {
+  background: #0072b2;
+  color: var(--text-inverse);
+}
+
+.app-header .btn-primary:hover:not(:disabled) {
+  background: #005b8f;
+}
+
+.app-header :focus-visible {
+  outline: 2px solid var(--text-inverse);
+  outline-offset: 2px;
 }

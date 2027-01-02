@@ -18,7 +18,7 @@ It replaces the earlier record of the current look. The current implementation i
 
 Kit Forecast should feel like a quiet, dense analytics dashboard: a near-white canvas, hairline borders instead of shadows, compact monochrome type, and one blue used only for links, focus, and highlights. Primary actions are near-black filled buttons. Charts stay calm, with one clear series emphasis and light grid lines.
 
-- **Dub** (primary) sets the dashboard, table, control, and header style: compact spacing, hairline `#e5e5e5` borders, pill-shaped buttons, 12px cards, pill tags, and medium-weight headings.
+- **Dub** (primary) sets the dashboard, table, and control style below the header: compact spacing, hairline `#e5e5e5` borders, pill-shaped buttons, 12px cards, pill tags, and medium-weight headings.
 - **Graphy** (secondary) sets the chart style: a soft gray canvas behind white chart cards, hairline chart borders, light grid lines, and a single saturated blue for the emphasized series.
 
 Both references are used as visual direction only. No proprietary assets, logos, illustrations, or fonts from either reference are copied. Satoshi (Dub) and Aeonik (Graphy) are not free, so the target uses Inter, which both references list as a fallback.
@@ -45,7 +45,7 @@ Light theme only. `html` keeps `color-scheme: light`.
 | Usable / success | `#0f766e` on `#ecfdf5` | `--usable` | Kept, with text labels |
 | Warning / loss | `#c2410c` on `#fff7ed` | `--loss` | Kept, with text labels |
 
-Status colors stay as they are because they already pass AA and carry written labels. The dark `#0f172a` header band from M7-9 is replaced by the slim light header in the target.
+Status colors stay as they are because they already pass AA and carry written labels. The dark `#0f172a` header band from M7-9 stays on setup, review, and simulator, using the dedicated `--bg-header` token.
 
 ## Typography (target)
 
@@ -57,7 +57,7 @@ Status colors stay as they are because they already pass AA and carry written la
 | Step | Size / line height | Use |
 |---|---|---|
 | Display | 30px / 1.2, weight 500, -0.02em | Entry screen title, if a follow-up adds one |
-| Title | 20px / 1.3, weight 500, -0.02em | App title in the header (preview uses 20px) |
+| Title | 1.375rem (22px), weight 700, -0.02em | App title in the dark header, as on main |
 | Section | 16px / 1.4, weight 500 | Card titles |
 | Body | 14px / 1.5, weight 400 | Dense dashboard text and tables |
 | Reading | 16px / 1.5 | Long explanatory copy and all form inputs |
@@ -91,7 +91,14 @@ All controls keep a visible `:focus-visible` ring, a hover state with equal or h
 
 ## Header, hero, and layout (target)
 
-- **Header:** a slim light top bar on every screen: white background, 1px `#e5e5e5` bottom border, about 56px tall on desktop. It holds a 32px flask mark on `#f5f5f5`, the 20px weight-500 app title, a quiet pill badge, and the screen actions on the right as secondary or ghost buttons.
+- **Header:** every screen (setup, review, and simulator) keeps the original dark blue header band. Mike: "yeah let me see the full look.  Also I still want to keep that dark blue header if I can" (Jan 1, 2027). Everything below the header uses the Dub tokens.
+  - Background `#0f172a` (`--bg-header`); `theme-color` is also `#0f172a`.
+  - Padding: 20px top and 46px bottom on desktop; 16px top and 40px bottom at max-width 640px. Expanded time-lapse view keeps its 16px bottom padding.
+  - A 40px flask mark on `#e6f2f8` with a `#0072b2` icon; white, 22px, weight-700 title; subtitle `#94a3b8`.
+  - Badges and study pill: `#e2e8f0` on `#1e293b`. Edited badge: `#99f6e4` on translucent teal.
+  - Secondary actions: white text with a translucent white border. Ghost actions: `#cbd5e1`, white on hover. The mobile Parameters button keeps the original blue `#0072b2`.
+  - Focus rings inside the header are white.
+  - The planning notice and step pills sit below the header and keep their Dub style.
 - **Entry screen (setup):** the header above, then the planning notice as a small muted line (no floating card), then the compact step pills, then the two setup cards. The step pills are white with hairline borders; the current step is a near-black pill with white text.
 - **Simulator:** KPI row as compact white cards with hairline borders, the playback bar and charts in white cards, and the controls column on the right. Tables use hairline row dividers, 13–14px text, and right-aligned tabular numbers.
 - **Review:** same header and card treatment; flags keep their written status labels.
@@ -140,6 +147,20 @@ Target text and control colors, WCAG 2 contrast:
 | `#1d4ed8` focus ring | `#ffffff` | 6.70:1 |
 | `#1e40af` | `#ffffff` | 8.72:1 |
 
+### Dark header contrast
+
+| Text or element | Foreground | Background | Background value | Ratio |
+|---|---|---|---|---|
+| Header title, secondary buttons, and focus rings | `#ffffff` | Header | `#0f172a` | 17.85:1 |
+| Header subtitle | `#94a3b8` | Header | `#0f172a` | 6.96:1 |
+| Header badges and study pill | `#e2e8f0` | Badge | `#1e293b` | 11.87:1 |
+| Edited badge | `#99f6e4` | Edited badge (composite) | `#0f323d` | 10.79:1 |
+| Ghost button | `#cbd5e1` | Header | `#0f172a` | 12.02:1 |
+| Secondary button on hover | `#ffffff` | Hover (composite) | `#272e3f` | 13.56:1 |
+| Ghost button on hover | `#ffffff` | Hover (composite) | `#272e3f` | 13.56:1 |
+| Flask icon | `#0072b2` | Flask chip | `#e6f2f8` | 4.55:1 |
+| Mobile Parameters button | `#ffffff` | Blue button | `#0072b2` | 5.19:1 |
+
 Not for text: `#a3a3a3` (2.52:1 on white), `#d4d4d4`, and `#e5e5e5` are decorative or disabled-state colors only.
 
 Other requirements:
@@ -164,10 +185,13 @@ Other requirements:
   - Buttons are pill-shaped: near-black filled primary (`--action`), hairline secondary, ghost.
   - Focus rings use `#1d4ed8` (`--focus-ring`).
   - Chart borders and grid lines use `#d4d4d4` and `#e5e5e5`. The series palette is unchanged.
-  - `theme-color` is `#ffffff`.
+  - `theme-color` is `#0f172a`, matching the restored dark header.
 - The setup screen is restyled: both setup cards, the dropzone (`#f5f5f5` with a dashed `#d4d4d4` border), the near-black pill submit button, pill demo and JSON buttons, inputs and sliders, and the privacy panel (white card with a hairline border).
-- The review and simulator screens use the light header, the muted planning-notice line, hairline step pills, and the new cards, buttons, and inputs.
+- The review and simulator screens use the restored dark blue header, the muted planning-notice line, hairline step pills, and the new cards, buttons, and inputs.
 - On mobile, each step arrow stays with the pill before it when the steps wrap.
+
+- Inter is self-hosted through `@fontsource-variable/inter`.
+- The original dark blue header is restored on every screen, per Mike's decision above.
 
 **Follow-ups, after Mike reviews the preview:**
 
